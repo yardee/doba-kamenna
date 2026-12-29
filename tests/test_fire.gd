@@ -48,9 +48,9 @@ func _ready() -> void:
 	Game.time_scale = 1.0
 	Game.day = 10
 	fire._process(1.0)
-	check(is_equal_approx(fire.fuel, 235.5), "winter burn")
+	check(is_equal_approx(fire.fuel, 237.0 - Fire.WINTER_BURN), "winter burn")
 	Game.day = 1
-	check(fire.add_fuel("drevo") and is_equal_approx(fire.fuel, 325.5), "add wood")
+	check(fire.add_fuel("drevo") and is_equal_approx(fire.fuel, 327.0 - Fire.WINTER_BURN), "add wood")
 	check(not fire.add_fuel("kamen") and not fire.add_fuel("nic"), "stone does not burn")
 	for i in 10:
 		fire.add_fuel("drevo")

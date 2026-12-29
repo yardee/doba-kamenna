@@ -248,6 +248,8 @@ func _walk_and_drink() -> void:
 func _collect_and_craft() -> void:
 	check(await gather("deadwood", "klacek", 6), "sticks: %d" % player.inventory.count("klacek"))
 	check(await gather("flint", "pazourek", 4), "flint: %d" % player.inventory.count("pazourek"))
+	check(await gather("rock", "kamen", 1), "stone: %d" % player.inventory.count("kamen"))
+	player.vitals.water = 100.0
 	check(await gather("reed", "vlakno", 6), "bast: %d" % player.inventory.count("vlakno"))
 	await tap(KEY_TAB)
 	await ticks(20)
@@ -257,7 +259,7 @@ func _collect_and_craft() -> void:
 	await ticks(5)
 	await tap(KEY_TAB)
 	await ticks(20)
-	check(player.hotbar == ["klin", "sekera", "ostep"], "hotbar %s" % [player.hotbar])
+	check(player.hotbar == ["klin", "sekera", "ostep", "", ""], "hotbar %s" % [player.hotbar])
 	await tap(KEY_2)
 	check(player.equipped == "sekera", "key 2 takes the axe")
 
@@ -462,7 +464,7 @@ func _body() -> void:
 	check(player.inventory.has("maso"), "raw meat is refused")
 	player.inventory.add("plast", 1)
 	await ticks(5)
-	check(player.vitals.insulation == 14.0 and player.is_wearing_cloak(), "cloak goes on")
+	check(player.vitals.insulation == 10.0 and player.is_wearing_cloak(), "cloak goes on")
 	player.view.yaw = PI * 0.8
 	await ticks(20)
 	await snap("cloak")

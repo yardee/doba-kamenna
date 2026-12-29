@@ -5,9 +5,11 @@ uniform vec3 hair_tint : source_color = vec3(0.2, 0.13, 0.08);
 uniform vec3 fur_tint : source_color = vec3(0.5, 0.36, 0.24);
 uniform float eye_glow = 0.0;
 uniform float detail = 26.0;
+global uniform float w_night;
 
 varying vec3 local_pos;
 varying flat int region;
+varying flat float moonlit;
 
 float hash(vec3 p) {
 	p = fract(p * vec3(0.1031, 0.1030, 0.0973));
@@ -26,6 +28,9 @@ float vnoise(vec3 p) {
 
 void vertex() {
 	local_pos = VERTEX;
+	// Not under the cave roof, where the fire is the only light.
+	vec3 at = MODEL_MATRIX[3].xyz;
+	moonlit = at.z < -38.0 && at.z > -70.0 && abs(at.x) < 18.0 && at.y < 9.0 ? 0.0 : w_night;
 	region = int(UV.x + 0.5);
 }
 
@@ -62,5 +67,8 @@ void fragment() {
 	if (region != 4 && region != 5) {
 		RIM = 0.25;
 		RIM_TINT = 0.8;
+		// Moonlight on the outline, so that bodies stay readable against dark ground.
+		float edge = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 2.5);
+		EMISSION = vec3(0.10, 0.14, 0.22) * (0.08 + edge) * moonlit * 0.28;
 	}
 }

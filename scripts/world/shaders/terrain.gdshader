@@ -51,10 +51,13 @@ void fragment() {
 	float r1 = tri(t_rock, wpos * scale, w);
 	float r2 = tri(t_fbm, wpos * scale * 0.31, w);
 	float r3 = tri(t_fine, wpos * scale * 4.0, w);
-	float strata = texture(t_fine, vec2(wpos.y * 0.11 + r2 * 0.22 + 0.13, 0.37 + (wpos.x + wpos.z) * 0.002)).r;
+	// A coarse mip: single texels stretched along the layers read as combed hair.
+	vec2 layer = vec2(wpos.y * 0.11 + r2 * 0.22 + 0.13, 0.37 + (wpos.x + wpos.z) * 0.002);
+	float strata = smoothstep(0.25, 0.75, textureLod(t_fine, layer, 4.0).r);
+	float cracks = (1.0 - smoothstep(0.0, 0.035, abs(tri(t_fbm, wpos * scale * 1.3 + 3.7, w) - 0.5))) * smoothstep(0.45, 0.6, r2);
 	vec3 rock = mix(vec3(0.20, 0.18, 0.155), vec3(0.46, 0.41, 0.34), smoothstep(0.15, 0.85, r1 * 0.36 + strata * 0.45 + r3 * 0.25));
 	rock = mix(rock, vec3(0.44, 0.31, 0.18), smoothstep(0.52, 0.75, r2) * 0.5);
-	rock *= (0.72 + 0.5 * r3) * mix(0.62, 0.8, inside);
+	rock *= (0.84 + 0.26 * r3) * (1.0 - 0.4 * cracks * (1.0 - far_mode)) * mix(0.62, 0.8, inside);
 	rock = mix(rock, vec3(0.20, 0.23, 0.10), smoothstep(0.5, 0.72, r2 * 0.6 + n.y * 0.35) * 0.55 * (1.0 - inside) * (1.0 - far_mode * 0.5));
 
 	vec3 green = mix(vec3(0.060, 0.085, 0.022), vec3(0.135, 0.150, 0.045), macro * 0.75 + mid * 0.4 - 0.1);
@@ -84,7 +87,7 @@ void fragment() {
 
 	vec3 nn = tri_normal(n_rock, wpos * scale, w, n, mix(0.12, 1.15, rocky));
 	nn = tri_normal(n_rock, wpos * scale * 3.7, w, nn, 0.7 * rocky);
-	nn = tri_normal(n_fine, wpos * 0.5, w, nn, mix(0.55 - 0.3 * inside, 0.0, far_mode));
+	nn = tri_normal(n_fine, wpos * 0.5, w, nn, mix((0.55 - 0.3 * inside) * (1.0 - 0.6 * rocky), 0.0, far_mode));
 
 	float cover = w_snow * 1.35 - (1.0 - smoothstep(0.35, 0.85, nn.y)) * 1.1 - (1.0 - mid) * 0.35;
 	cover = max(cover, (smoothstep(95.0, 170.0, wpos.y + (r1 - 0.5) * 70.0) * 1.3 - (1.0 - n.y) * 0.9) * far_mode);

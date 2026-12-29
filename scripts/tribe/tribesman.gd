@@ -29,7 +29,6 @@ const ALARM := {"vlk": "Vlci!", "medved": "Medvěd!", "lev": "Lev!", "divocak": 
 
 const NEED_RATE := 0.5
 const TOUGHNESS := 4.0
-const CLOAK_WARMTH := 14.0
 const BED_WARMTH := 10.0
 const WALK := 2.3
 const HURRY := 3.6
@@ -37,8 +36,13 @@ const RUN := 5.0
 const WORK_START := 5.6
 const WORK_END := 18.4
 const BERRIES_ENOUGH := 60
+const BERRIES_FOR_WINTER := 120
+const PILE_FOR_WINTER := 1200.0
+const PILE_ENOUGH := 3600.0
 const FIBRE_ENOUGH := 40
 const FUEL_ALARM := 45.0
+## Below this much water a distant beast no longer keeps anybody from the river.
+const PARCHED := 25.0
 const SEEN := 20.0
 const BODY_SECONDS := 420.0
 const SUBSTEP := 0.1
@@ -97,6 +101,7 @@ var _cooldown := 0.0
 var _safe_time := 0.0
 var _talk := 0.0
 var _idle_until := 0.0
+var _no_wood_until := 0.0
 var _died_at := -1.0
 var _shown_load := "-"
 var _bundle: Node3D
@@ -324,7 +329,7 @@ func _step(dt: float, real_delta: float) -> void:
 
 func _live(seconds: float) -> void:
 	var asleep := task == "sleep" and _phase > 0
-	vitals.insulation = TOUGHNESS + (CLOAK_WARMTH if cloak else 0.0) + (BED_WARMTH if asleep else 0.0)
+	vitals.insulation = _clothes() + (BED_WARMTH if asleep else 0.0)
 	var wet: bool = Game.world != null and Game.world.water_depth(position.x, position.z) > 0.45 and position.y < 0.0
 	vitals.tick(seconds, Game.temperature_at(global_position), wet, _exertion, NEED_RATE * (0.6 if asleep else 1.0))
 	if (task == "rest" or asleep) and vitals.food > 30.0:
@@ -398,8 +403,11 @@ func _consider() -> void:
 		_start("drink")
 	elif vitals.food < 18.0 and _can_eat() and task != "cook":
 		_start("eat")
-	elif task == "rest" and job == "nasleduj" and _player_awake():
+	elif task == "rest" and (job == "nasleduj" and _player_awake() or job != "nasleduj" and _work_time() and _wood_wanted()):
 		_end_task()
+
+func _clothes() -> float:
+	return TOUGHNESS + (float(Items.prop("plast", "insulation", 0.0)) if cloak else 0.0)
 
 func _fire_lit() -> bool:
 	return Game.fire != null and Game.fire.is_lit()
@@ -417,11 +425,32 @@ func _fire_needs_me() -> bool:
 		_start("relight")
 		tribe.fire_tender = self
 		return true
-	if Game.fire.fuel < (130.0 if keeper else FUEL_ALARM) and _has_fuel():
+	if Game.fire.fuel < (130.0 if keeper else FUEL_ALARM) * Game.fire.burn_rate() and _has_fuel():
 		_start("feed")
 		tribe.fire_tender = self
 		_goal = 420.0 if keeper else 300.0
 		return true
+	return false
+
+## The fire and the pile will not last the night, or in autumn the pile is too small for the snow, and too few people
+## are out for wood.
+func _wood_wanted() -> bool:
+	if Game.fire == null or _clock < _no_wood_until:
+		return false
+	var have: float = tribe.fuel_seconds() + Game.fire.fuel
+	var short: bool = have < (100.0 if Game.winter() < 0.05 else Game.DAY_SECONDS * 0.6) * Game.fire.burn_rate()
+	if not short and (Game.day < 4 or Game.winter() > 0.5 or have >= PILE_FOR_WINTER):
+		return false
+	var fetching := 0
+	for m in tribe.members:
+		if m != self and not m.is_dead() and (m.task == "gather" and m._kind in ["deadwood", "tree"] or m.bag.has("klacek") or m.bag.has("drevo")):
+			fetching += 1
+	return fetching < (3 if short else 2)
+
+func _fetch_wood() -> bool:
+	if (Game.stash.has("sekera") or bag.has("sekera")) and _begin_gather("tree") or _begin_gather("deadwood"):
+		return true
+	_no_wood_until = _clock + 20.0
 	return false
 
 func _has_fuel() -> bool:
@@ -499,12 +528,19 @@ func _choose() -> void:
 			if _work_time() and Game.winter() < 0.5 and _begin_gather("bush"):
 				return
 			tribe.speak("hunger", "%s: „Mám hlad a v zásobách nic není.“" % display_name, "warn", 160.0)
+			if job != "nasleduj" and _work_time() and Game.world and vitals.warmth > 60.0 and not _wood_wanted():
+				_start("fish")
+				return
 	if job == "nasleduj" and _player_awake() and not (_night() and _in_cave(Game.player.global_position)):
 		_start("follow")
 		return
 	if _night():
 		_start("sleep")
 		return
+	if not evening and _wood_wanted() and _fetch_wood():
+		return
+	if not evening:
+		tribe.worry_about_winter(display_name)
 	if job == "ohen":
 		_choose_fire_keeping(evening)
 		return
@@ -528,11 +564,11 @@ func _choose() -> void:
 		_: _start("cook" if _cookable() and _fire_lit() else "rest")
 
 func _choose_fire_keeping(evening: bool) -> void:
-	var low := 380.0 if evening else 210.0
+	var low := (500.0 if Game.winter() > 0.3 else 380.0) if evening else 210.0
 	if _fire_lit() and Game.fire.fuel < low and _has_fuel() and tribe.tender_free(self):
 		_start("feed")
 		tribe.fire_tender = self
-		_goal = 520.0 if evening else 330.0
+		_goal = (Game.fire.MAX_FUEL if Game.winter() > 0.3 else 520.0) if evening else 330.0
 		return
 	var short: bool = tribe.fuel_seconds() < 150.0
 	if short and (not evening or not _fire_lit() or Game.fire.fuel < 90.0):
@@ -544,6 +580,9 @@ func _choose_fire_keeping(evening: bool) -> void:
 	_start("cook" if _cookable() and _fire_lit() else "rest")
 
 func _choose_wood() -> void:
+	if tribe.fuel_seconds() > PILE_ENOUGH:
+		_start("cook" if _cookable() and _fire_lit() else "rest")
+		return
 	if (Game.stash.has("sekera") or bag.has("sekera")) and _begin_gather("tree"):
 		return
 	if not Game.stash.has("sekera"):
@@ -558,11 +597,12 @@ func _choose_picking() -> void:
 		kinds.append("bush")
 	if s.count("vlakno") < 8:
 		kinds.append("reed")
-	if s.count("bobule") < BERRIES_ENOUGH:
+	if s.count("bobule") < (BERRIES_FOR_WINTER if Game.day >= 4 else BERRIES_ENOUGH):
 		kinds.append("bush")
 	if s.count("vlakno") < FIBRE_ENOUGH:
 		kinds.append("reed")
-	kinds.append("deadwood")
+	if tribe.fuel_seconds() < PILE_ENOUGH:
+		kinds.append("deadwood")
 	for k in kinds:
 		if _begin_gather(k):
 			return
@@ -600,6 +640,10 @@ func _watch_for_danger() -> bool:
 		react = 7.5
 	if job == "nasleduj" and Game.player:
 		react = 14.0
+	if vitals.water < PARCHED and not hunting_me and d > (9.0 if vitals.water > 8.0 else 5.0):
+		if task == "flee":
+			_end_task()
+		return false
 	if not (hunting_me or alarmed or d < react):
 		return task == "flee"
 	if sheltered and not hunting_me and d > 9.0 and not alarmed:
@@ -782,9 +826,9 @@ func _find_resource(kind: String, first: bool) -> Node3D:
 	var reach := 105.0
 	if Game.hour > 16.3 or Game.hour < 5.0:
 		reach = 48.0
-	if Game.winter() > 0.35 and not cloak:
-		reach = 46.0
-	if job == "ohen":
+	if Game.winter() > 0.35:
+		reach = minf(reach, _cold_reach())
+	if job == "ohen" and tribe.fuel_seconds() >= 25.0:
 		reach = minf(reach, 55.0)
 	for attempt in 6:
 		var from := door if first and _home_distance() < 20.0 else global_position
@@ -796,6 +840,13 @@ func _find_resource(kind: String, first: bool) -> Node3D:
 			return r
 		tribe.ban(r, 40.0 if unsafe else 90.0)
 	return null
+
+## How far somebody dressed like this can walk and still come back warm.
+func _cold_reach() -> float:
+	var loss: float = (Vitals.COMFORT_TEMPERATURE - _clothes() - Game.outdoor_temperature()) * 0.045
+	if loss <= 0.02:
+		return INF
+	return maxf(46.0, (vitals.warmth - 42.0) / loss * WALK * 0.4)
 
 func _path_length(to: Vector3) -> float:
 	var p: PackedVector3Array = Game.world.find_path(global_position, to)
@@ -881,7 +932,9 @@ func _next_node() -> void:
 	_clear_path()
 	var tired: bool = vitals.warmth < 48.0 or vitals.water < 30.0 or (Game.hour > WORK_END and job != "ohen")
 	var axe_gone := _kind == "tree" and not bag.has("sekera")
-	if _trips < int(TRIP[_kind]) and not tired and not axe_gone and _task_time < 170.0:
+	# Through snow nobody drags more than one trunk at a time.
+	var trips := 1 if _kind == "tree" and Game.winter() > 0.5 else int(TRIP[_kind])
+	if _trips < trips and not tired and not axe_gone and _task_time < 170.0:
 		var r := _find_resource(_kind, false)
 		if r:
 			_target = r
@@ -1129,6 +1182,7 @@ func _do_drink(dt: float) -> void:
 		_spot = Game.world.nearest_shore(global_position + Vector3(index * 1.7 - 2.5, 0, 0))
 		if _in_cave(global_position):
 			_spot = Game.world.nearest_shore(Game.world.CAVE_ENTRANCE + Vector3(index * 3.0 - 4.5, 0, 22.0))
+		_spot = _quiet_shore(_spot)
 		_phase = 1
 	if _phase == 1:
 		var r := _go(_spot, 0.7, WALK if vitals.water > 15.0 else HURRY)
@@ -1154,6 +1208,16 @@ func _do_drink(dt: float) -> void:
 	_hold("")
 	model.play("drink")
 	_sound("drink", -6.0)
+
+## The nearest place on the bank with no beast around it, or the given one when there is none.
+func _quiet_shore(at: Vector3) -> Vector3:
+	if Game.animals == null:
+		return at
+	for side: float in [0.0, 22.0, -22.0, 40.0, -40.0]:
+		var p: Vector3 = Game.world.nearest_shore(at + Vector3(side, 0, 0))
+		if Game.animals.nearest(p, 17.0, tribe.PREDATORS) == null:
+			return p
+	return at
 
 func _towards_water() -> Vector3:
 	var best := Vector3.FORWARD
@@ -1242,9 +1306,8 @@ func _do_follow(dt: float) -> void:
 		return
 	var p: Vector3 = Game.player.global_position
 	var d := _flat_distance(p)
-	if (_night() and _in_cave(p) and _in_cave(global_position)) or (d > 90.0 and Game.stash.has("ostep") and not bag.has("ostep") and _home_distance() < 12.0):
-		_end_task()
-		_start("sleep" if _night() else "follow")
+	if _night() and _in_cave(p) and _in_cave(global_position):
+		_start("sleep")
 		return
 	if _phase == 0:
 		if not bag.has("ostep") and Game.stash.has("ostep") and _flat_distance(_stash_position()) < 14.0:

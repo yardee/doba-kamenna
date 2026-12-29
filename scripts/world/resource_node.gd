@@ -83,14 +83,16 @@ func interact_radius() -> float:
 	return 2.6 if kind == "tree" else 2.2
 
 func hold_time(_player: Node) -> float:
-	return HOLD[kind]
+	return 0.0 if is_depleted() else float(HOLD[kind])
 
 func get_prompt(player: Node) -> String:
 	if kind == "tree":
 		if is_depleted():
 			return ""
 		if player and player.get("equipped") == "sekera":
-			return "Kácej sekerou (levé tlačítko)"
+			return "Kácej sekerou"
+		if player and player.get("inventory") and player.inventory.has("sekera"):
+			return "Strom – vezmi do ruky sekeru"
 		return "Strom – potřebuješ kamennou sekeru"
 	if is_depleted():
 		return "Bobule dozrají až po zimě" if kind == "bush" and Game.winter() > 0.5 else ""
@@ -130,7 +132,8 @@ func harvest(tool_id: String) -> Dictionary:
 	var out := {}
 	if leftover.is_empty():
 		var y: Array = YIELDS[kind]
-		out[y[0]] = randi_range(y[1], y[2])
+		# Snow and wind break branches, so winter leaves more lying about.
+		out[y[0]] = randi_range(y[1], y[2]) + int(kind == "deadwood" and Game.winter() > 0.2)
 	else:
 		out = leftover.duplicate()
 		leftover.clear()

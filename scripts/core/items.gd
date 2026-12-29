@@ -19,13 +19,13 @@ const DATA := {
 	"ostep": {"name": "Oštěp", "weight": 1.5, "color": Color("a57b4a"), "tool": true, "damage": 34.0, "reach": 3.2, "durability": 50, "throwable": true, "throw_damage": 50.0},
 	"harpuna": {"name": "Kostěná harpuna", "weight": 1.2, "color": Color("d8ccb0"), "tool": true, "damage": 22.0, "reach": 3.4, "durability": 45, "throwable": true, "throw_damage": 30.0},
 	"pochoden": {"name": "Pochodeň", "weight": 0.8, "color": Color("d9772b"), "tool": true, "damage": 10.0, "reach": 2.2, "burn_seconds": 180.0},
-	"plast": {"name": "Kožešinový plášť", "weight": 2.0, "color": Color("7d5a3a"), "wear": true, "insulation": 14.0},
+	"plast": {"name": "Kožešinový plášť", "weight": 2.0, "color": Color("7d5a3a"), "wear": true, "insulation": 10.0},
 	"vak": {"name": "Kožený vak", "weight": 0.5, "color": Color("86582f"), "wear": true, "capacity_bonus": 20.0},
 }
 
 const RECIPES := [
 	{"id": "klin", "in": {"pazourek": 2}, "hint": "Stáhneš jím zvěř a odštípneš větve."},
-	{"id": "sekera", "in": {"klacek": 1, "pazourek": 1, "vlakno": 2}, "hint": "Pokácí strom."},
+	{"id": "sekera", "in": {"klacek": 1, "kamen": 1, "vlakno": 2}, "hint": "Pokácí strom."},
 	{"id": "ostep", "in": {"klacek": 2, "pazourek": 1, "vlakno": 1}, "hint": "Lov i obrana. Dá se hodit."},
 	{"id": "harpuna", "in": {"klacek": 1, "kost": 2, "vlakno": 2}, "hint": "Na ryby je nejlepší."},
 	{"id": "pochoden", "in": {"klacek": 1, "vlakno": 2}, "hint": "Zapal ji o ohniště. Šelmy se jí bojí."},

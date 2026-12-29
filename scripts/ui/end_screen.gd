@@ -4,7 +4,7 @@ const Art = preload("res://scripts/ui/cave_art.gd")
 
 const CAUSES := {
 	"hlad": "Zabil tě hlad.", "žízeň": "Zabila tě žízeň.", "zima": "Umrzl jsi.", "mráz": "Umrzl jsi.",
-	"zkažené jídlo": "Otrávilo tě syrové jídlo.", "utonutí": "Utopil ses.", "voda": "Utopil ses.", "pád": "Zabil tě pád.",
+	"zkažené jídlo": "Otrávilo tě syrové jídlo.", "utonutí": "Utopil ses.", "voda": "Utopil ses.", "pád": "Zabil tě pád.", "zranění": "Podlehl jsi zraněním.",
 	"vlk": "Roztrhali tě vlci.", "medved": "Zabil tě medvěd.", "medvěd": "Zabil tě medvěd.", "lev": "Zabil tě jeskynní lev.",
 	"jeskynní lev": "Zabil tě jeskynní lev.", "mamut": "Ušlapal tě mamut.", "divocak": "Zabil tě divočák.", "divočák": "Zabil tě divočák.",
 }
@@ -70,17 +70,17 @@ func build() -> void:
 	grid.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_child(Kit.spacer(false, 4))
 	box.add_child(grid)
-	for s in [["sun", str(Game.day), "den" if Game.day == 1 else "dní v divočině"], ["ostep", str(int(Game.stats.get("killed", 0))), "úlovků"],
-			["ryba", str(int(Game.stats.get("fish", 0))), "ryb"], ["klin", str(int(Game.stats.get("crafted", 0))), "výrobků"],
-			["nasleduj", str(alive), "živých z tlupy"]]:
+	for s in [["sun", Game.day, "den v divočině", "dny v divočině", "dní v divočině"], ["ostep", int(Game.stats.get("killed", 0)), "úlovek", "úlovky", "úlovků"],
+			["ryba", int(Game.stats.get("fish", 0)), "ryba", "ryby", "ryb"], ["klin", int(Game.stats.get("crafted", 0)), "výrobek", "výrobky", "výrobků"],
+			["nasleduj", alive, "živý z tlupy", "živí z tlupy", "živých z tlupy"]]:
 		var cell := Kit.vbox(0)
 		cell.custom_minimum_size.x = 152
 		grid.add_child(cell)
 		var icon: Control = Icon.new().setup(s[0], 58)
 		icon.size_flags_horizontal = SIZE_SHRINK_CENTER
 		cell.add_child(icon)
-		_center(cell, Kit.label(s[1], 34, Kit.BONE, Kit.bold_font()))
-		_center(cell, Kit.label(s[2], 17, Kit.BONE_DIM))
+		_center(cell, Kit.label(str(s[1]), 34, Kit.BONE, Kit.bold_font()))
+		_center(cell, Kit.label(Kit.form(s[1], s[2], s[3], s[4]), 17, Kit.BONE_DIM))
 	box.add_child(Kit.spacer())
 	var row := Kit.hbox(16)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER

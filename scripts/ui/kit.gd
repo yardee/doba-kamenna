@@ -264,7 +264,10 @@ static func clear(node: Node) -> void:
 
 ## "1 klacek / 2 klacky / 5 klacků" style plural choice.
 static func plural(n: int, one: String, few: String, many: String) -> String:
-	return "%d %s" % [n, one if n == 1 else (few if n >= 2 and n <= 4 else many)]
+	return "%d %s" % [n, form(n, one, few, many)]
+
+static func form(n: int, one: String, few: String, many: String) -> String:
+	return one if n == 1 else (few if n >= 2 and n <= 4 else many)
 
 static func text(ci: CanvasItem, pos: Vector2, s: String, size := 18, color := BONE, align := HORIZONTAL_ALIGNMENT_LEFT, width := -1.0, font: Font = null) -> void:
 	var f := font if font else hud_font()

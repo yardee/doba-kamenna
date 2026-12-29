@@ -1,6 +1,6 @@
 shader_type spatial;
 render_mode cull_disabled, world_vertex_coords, diffuse_burley, shadows_disabled;
-// Instances live in one tile of size `tile` that wraps around the camera, so the cover is endless and static on the CPU.
+// world.gd keeps the cells of one repeating tile around the camera; plants shrink to nothing before the edge of the tile.
 
 uniform sampler2D height_tex : repeat_disable, filter_linear;
 uniform sampler2D mask_tex : repeat_disable, filter_linear;
@@ -28,14 +28,11 @@ float hash(vec2 p) {
 }
 
 void vertex() {
-	vec2 p0 = MODEL_MATRIX[3].xz;
-	vec2 cam = CAMERA_POSITION_WORLD.xz;
-	vec2 d = mod(p0 - cam + tile * 0.5, tile) - tile * 0.5;
-	vec2 p = cam + d;
-	float dist = length(d);
-	vec2 cell = floor(p * 4.0 + 0.5);
-	vary = hash(p0);
-	hue = hash(p0 + 7.7);
+	vec2 p = MODEL_MATRIX[3].xz;
+	float dist = length(p - CAMERA_POSITION_WORLD.xz);
+	vec2 id = floor(p * 16.0);
+	vary = hash(id);
+	hue = hash(id + 7.7);
 	vec2 uv = (p + 150.5) / 301.0;
 	float density = dot(textureLod(mask_tex, uv, 0.0), channel);
 	float size = smoothstep(vary - 0.02, vary + 0.35, density);

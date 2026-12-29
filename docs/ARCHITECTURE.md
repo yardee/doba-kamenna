@@ -75,3 +75,11 @@ Syntéza do AudioStreamWAV: `play(name: String, pos = null, volume_db := 0.0)`; 
 ## UI: scripts/ui/hud.gd (CanvasLayer, process_mode ALWAYS)
 `open_tribesman(t)`, `open_fire(f)`, `open_inventory()`, `open_stash()`, `close_menus()`, `is_menu_open() -> bool`. Úvodní obrazovka, HUD, batoh a výroba, zásoby, nabídka ohně, práce pro lidi, pauza, smrt, vítězství. Menu přepíná `Game.set_state("menu"/"playing")` a zachycení myši. Interaktivní uzel zásob na `STASH_POS` tvoří svět a volá `Game.hud.open_stash()`.
 Hra začíná `Game.new_game()`, pokračuje `Game.continue_game()`. Spánek je v nabídce ohně: `Game.time_scale` se zrychlí do rána, probudí nebezpečí, zranění či vyhasnutí; probuzení uloží hru.
+
+## Doplňky k rozhraní
+- `player.hotbar` má vždy 5 míst v pořadí klin, sekera, ostep, harpuna, pochoden; chybějící nástroj je "".
+- Interaktivní uzel může mít `prompt_key(player) -> String`: "E", "mouse" nebo "".
+- Každý nástroj si drží vlastní opotřebení; opotřebené kusy se přesouvají přes `Inventory.take()` a `mark()`.
+- Tráva je po buňkách s vlastními hranicemi; rostliny u kamery mizí přes `shaders/fade.gdshaderinc`.
+- Kvalitu obrazu (FSR) řídí `scripts/ui/video.gd`.
+- Automatická pauza při ztrátě okna je vypnutá, když příkazová řádka obsahuje `tests/`.

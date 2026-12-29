@@ -20,6 +20,10 @@ var pending := ""
 var day := 1
 var hour := 8.0
 var time_scale := 1.0
+## False while another application is in front.
+var focused := true
+## Test windows usually stay in the background and have to keep running.
+var pause_when_away := true
 var stats := {"killed": 0, "fish": 0, "crafted": 0}
 var stash := Inventory.new(0.0)
 
@@ -34,6 +38,16 @@ var hud: CanvasLayer
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	pause_when_away = not Array(OS.get_cmdline_args()).any(func(a: String) -> bool: return a.contains("tests/"))
+
+func _notification(what: int) -> void:
+	match what:
+		NOTIFICATION_APPLICATION_FOCUS_OUT:
+			focused = false
+		NOTIFICATION_APPLICATION_FOCUS_IN:
+			focused = true
+		NOTIFICATION_WM_CLOSE_REQUEST:
+			save_game()
 
 func _process(delta: float) -> void:
 	if state == "playing" or state == "menu":
@@ -129,7 +143,7 @@ func delete_save() -> void:
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH))
 
 func save_game() -> bool:
-	if state == "dead" or player == null:
+	if state == "title" or state == "dead" or not is_instance_valid(player) or player.is_dead():
 		return false
 	var data := {"version": 1, "day": day, "hour": hour, "stats": stats, "stash": stash.save_data()}
 	for key in ["world", "fire", "player", "tribe", "animals"]:

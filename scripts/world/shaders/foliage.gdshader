@@ -14,10 +14,13 @@ global uniform float w_autumn;
 global uniform float w_leaf_drop;
 global uniform float w_wind;
 
+#include "res://scripts/world/shaders/fade.gdshaderinc"
+
 varying float shade;
 varying float vary;
 varying float leaf;
 varying vec3 wnrm;
+varying vec3 wpos;
 
 void vertex() {
 	vec3 o = MODEL_MATRIX[3].xyz;
@@ -27,6 +30,7 @@ void vertex() {
 	float gust = 0.55 + 0.45 * sin(t * 0.35 + wp.x * 0.035 + wp.z * 0.02);
 	vec3 off = vec3(sin(t * 1.3 + wp.x * 0.45 + wp.y * 0.3), sin(t * 1.9 + wp.x * 0.7 + wp.z * 0.9) * 0.45, cos(t * 1.1 + wp.z * 0.45));
 	VERTEX += off * sway * COLOR.a * gust * (0.3 + w_wind);
+	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	shade = COLOR.r;
 	leaf = COLOR.g;
 	wnrm = normalize((MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz);
@@ -37,6 +41,13 @@ void fragment() {
 	vec2 px = UV * 256.0;
 	float mip = max(0.0, 0.5 * log2(max(dot(dFdx(px), dFdx(px)), dot(dFdy(px), dFdy(px)))));
 	float a = c.a * (1.0 + mip * 0.32);
+	if (!IN_SHADOW_PASS) {
+		// A card seen from its edge is nothing but one smeared mip level.
+		vec3 card_normal = cross(dFdx(VERTEX), dFdy(VERTEX));
+		float facing = abs(dot(card_normal, normalize(VERTEX))) / max(length(card_normal), 1e-9);
+		a *= smoothstep(0.06, 0.26, facing);
+		a *= plant_cover(wpos, CAMERA_POSITION_WORLD, FRAGCOORD.xy);
+	}
 	if (leaf < w_leaf_drop * deciduous * 1.02) { a = 0.0; }
 	vec3 col = mix(color_a, color_b, clamp(shade * 0.75 + vary * 0.4 - 0.05, 0.0, 1.0));
 	float turn = smoothstep(0.0, 0.55, w_autumn * 1.5 - vary * 0.5 - leaf * 0.35) * deciduous;

@@ -1,11 +1,14 @@
 extends Node3D
 ## Things lying on the ground until somebody picks them up.
 const Items = preload("res://scripts/core/items.gd")
+const Inventory = preload("res://scripts/core/inventory.gd")
 const Tool = preload("res://scripts/models/tool_model.gd")
 const LONG := ["ostep", "harpuna", "sekera", "pochoden", "klacek", "drevo", "klin", "kost"]
 
-var items := {}
-var wear := {}
+var bag := Inventory.new(0.0)
+var items: Dictionary:
+	get:
+		return bag.items
 var _pile: Node3D
 
 func _ready() -> void:
@@ -13,11 +16,11 @@ func _ready() -> void:
 	add_to_group("loose")
 	_rebuild()
 
-func put(more: Dictionary, more_wear := {}) -> void:
+## uses: remaining uses of worn pieces, id -> Array.
+func put(more: Dictionary, uses := {}) -> void:
 	for id: String in more:
-		items[id] = int(items.get(id, 0)) + int(more[id])
-	for id: String in more_wear:
-		wear[id] = mini(int(more_wear[id]), int(wear.get(id, 100000)))
+		bag.add(id, int(more[id]))
+		bag.mark(id, uses.get(id, []))
 	if is_inside_tree():
 		_rebuild()
 
@@ -60,11 +63,7 @@ func interact_radius() -> float:
 
 func interact(player: Node) -> void:
 	for id: String in items.keys():
-		var got: int = player.take_item(id, items[id], wear.get(id, 0))
-		items[id] -= got
-		if items[id] <= 0:
-			items.erase(id)
-			wear.erase(id)
+		player.take_from(bag, id)
 	if items.is_empty():
 		remove_from_group("interactable")
 		remove_from_group("loose")
@@ -74,4 +73,7 @@ func interact(player: Node) -> void:
 		_rebuild()
 
 func save_state() -> Dictionary:
-	return {"type": "bundle", "pos": [global_position.x, global_position.y, global_position.z], "items": items.duplicate(), "wear": wear.duplicate()}
+	var d := bag.save_data()
+	d["type"] = "bundle"
+	d["pos"] = [global_position.x, global_position.y, global_position.z]
+	return d

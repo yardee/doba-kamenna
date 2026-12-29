@@ -199,15 +199,13 @@ static func describe(inv, id: String) -> String:
 		parts.append("Hřeje, jako by bylo o %d °C víc" % int(item["insulation"]))
 	if item.has("capacity_bonus"):
 		parts.append("Uneseš o %d kg víc, stačí ho mít u sebe" % int(item["capacity_bonus"]))
-	if id == "pochoden":
-		parts.append("Zapálíš ji u ohniště. Hoří krátce, ale šelmy se jí bojí")
 	if parts.is_empty():
 		var uses := []
 		for r in Items.RECIPES:
 			if r["in"].has(id):
 				uses.append(Items.item_name(r["id"]).to_lower())
 		return "Potřebuješ na: %s." % ", ".join(uses) if not uses.is_empty() else ""
-	return ", ".join(parts) + "."
+	return ", ".join(parts) + "." + (" Zapálíš ji u ohniště. Hoří krátce, ale šelmy se jí bojí." if id == "pochoden" else "")
 
 func _recipe(r: Dictionary) -> Control:
 	var id: String = r["id"]

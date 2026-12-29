@@ -39,6 +39,7 @@ const SLEEP_NEEDS := 0.35
 const TORCH_WARMTH := 5.0
 const MOUSE_SPEED := 0.0021
 const DRINK_AMOUNT := 35.0
+const THIRSTY := 60.0
 
 const SWING_COST := {"": 5.0, "klin": 5.0, "sekera": 8.0, "ostep": 7.0, "harpuna": 6.0, "pochoden": 5.0}
 const FIST := {"damage": 6.0, "reach": 1.7}
@@ -49,15 +50,22 @@ var inventory := Inventory.new(30.0)
 var vitals := Vitals.new()
 var equipped := ""
 var worn := ""
-## Owned tools in a fixed order; keys 1 to 5 pick from it.
-var hotbar: Array = []
+## Keys 1 to 5: always the same tool on the same key, "" when it is missing.
+var hotbar: Array = ["", "", "", "", ""]
 var current_prompt := ""
+## What the prompt asks for: "E", "mouse" (left button) or "" when nothing can be done now.
+var prompt_key := "E"
 var hold_progress := 0.0
 var aiming := false
 var wet := false
 ## 0 dry, 1 soaked.
 var wetness := 0.0
-var torch_left := 180.0
+var torch_left: float:
+	get:
+		return float(inventory.wear.get("pochoden", Inventory.full_uses("pochoden")))
+	set(value):
+		if inventory.has("pochoden"):
+			inventory.wear["pochoden"] = value
 var swimming := false
 var sleeping := false
 
@@ -152,9 +160,13 @@ func _on_state_changed(state: String) -> void:
 	if state == "playing":
 		view.camera.make_current()
 	else:
-		aiming = false
+		_stop_aiming()
 		_cancel_hold()
 		current_prompt = ""
+
+func _stop_aiming() -> void:
+	aiming = false
+	model.set_aiming(false)
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion and Game.state == "playing" and not sleeping:
@@ -197,7 +209,7 @@ func _physics_process(delta: float) -> void:
 		_update_target(delta)
 		_update_hold(delta)
 	else:
-		aiming = false
+		_stop_aiming()
 		current_prompt = ""
 	_follow_swing()
 	_move(delta)
@@ -209,7 +221,11 @@ func _physics_process(delta: float) -> void:
 	_now = global_transform
 
 func _in_hand() -> String:
-	return "" if sleeping or _dead or swimming else equipped
+	if sleeping or _dead or swimming:
+		return ""
+	if is_instance_valid(_hold_target) and _hold_target.is_in_group("animals") and inventory.has("klin") and not is_torch_lit():
+		return "klin"
+	return equipped
 
 func _pressed(action: String) -> bool:
 	return _since_playing > 0.12 and Input.is_action_just_pressed(action)
@@ -217,7 +233,7 @@ func _pressed(action: String) -> bool:
 func _read_actions(delta: float) -> void:
 	_jump_buffer = 0.14 if _pressed("p_jump") else maxf(0.0, _jump_buffer - delta)
 	for i in 5:
-		if _pressed("p_slot%d" % (i + 1)) and i < hotbar.size():
+		if _pressed("p_slot%d" % (i + 1)) and hotbar[i] != "":
 			equip("" if equipped == hotbar[i] else hotbar[i])
 	if _pressed("p_eat"):
 		eat_best()
@@ -421,10 +437,11 @@ func _live(delta: float) -> void:
 	_warn("warmth", vitals.warmth < 30.0, "Třeseš se zimou. Běž k ohni.")
 
 func _warn(key: String, on: bool, text: String, kind := "warn") -> void:
+	if sleeping:
+		return
 	if on and not _warned.has(key):
 		_warned[key] = true
-		if not sleeping:
-			Game.say(text, kind)
+		Game.say(text, kind)
 	elif not on:
 		_warned.erase(key)
 
@@ -460,8 +477,7 @@ func _die(cause: String) -> void:
 		return
 	_dead = true
 	_cancel_hold()
-	aiming = false
-	model.set_aiming(false)
+	_stop_aiming()
 	_swing = ""
 	_swing_buffer = 0.0
 	current_prompt = ""
@@ -501,7 +517,7 @@ func set_sleeping(on: bool) -> void:
 # --- things in the bag --------------------------------------------------------
 
 func _on_inventory_changed() -> void:
-	hotbar = TOOL_ORDER.filter(func(id: String) -> bool: return inventory.has(id))
+	hotbar = TOOL_ORDER.map(func(id: String) -> String: return id if inventory.has(id) else "")
 	if equipped != "" and not inventory.has(equipped):
 		equip("")
 	var cloak := inventory.has("plast")
@@ -526,8 +542,7 @@ func equip(id: String) -> void:
 	equipped = id
 	_swing = ""
 	_regrip = ""
-	aiming = false
-	model.set_aiming(false)
+	_stop_aiming()
 	_grip()
 
 func _grip() -> void:
@@ -593,23 +608,29 @@ func eat_best() -> void:
 	if best != "":
 		eat(best)
 	elif raw:
-		Game.say("Máš jen syrové maso. Upeč ho na ohništi.", "warn")
+		Game.say("Máš jen syrové jídlo. Upeč ho na ohništi.", "warn")
 	else:
 		Game.say("Nemáš nic k jídlu.", "warn")
 
 ## Adds to the bag as much as fits and says so. Returns how many were taken.
 func take_item(id: String, n: int, uses := 0) -> int:
-	var had := inventory.has(id)
 	var got := inventory.add(id, n)
-	if got == 0:
-		return 0
-	if uses > 0 and uses < int(Items.prop(id, "durability", 0)):
-		inventory.wear[id] = mini(uses, int(inventory.wear.get(id, uses))) if had else uses
-		inventory.changed.emit()
+	if got > 0:
+		inventory.mark(id, [uses])
+		_took(id, got)
+	return got
+
+## The same out of another container, with the wear of every piece.
+func take_from(source: Inventory, id: String) -> int:
+	var got := source.transfer(id, source.count(id), inventory)
+	if got > 0:
+		_took(id, got)
+	return got
+
+func _took(id: String, got: int) -> void:
 	Game.say("+%d %s" % [got, Items.item_name(id)], "loot")
 	if id == _regrip and equipped == "":
 		equip(id)
-	return got
 
 ## Hands over a harvest: what does not fit is left on the ground at the given place.
 func give(items: Dictionary, at: Vector3) -> void:
@@ -626,12 +647,7 @@ func drop(id: String, n: int) -> void:
 	n = mini(n, inventory.count(id))
 	if n <= 0:
 		return
-	var worn_out := {}
-	if inventory.wear.has(id):
-		worn_out[id] = int(inventory.wear[id])
-		inventory.wear.erase(id)
-	inventory.remove(id, n)
-	drop_at({id: n}, global_position - global_basis.z * 0.9, worn_out)
+	drop_at({id: n}, global_position - global_basis.z * 0.9, {id: inventory.take(id, n)})
 	_play("pickup", -6.0)
 
 ## Leaves a bundle on the ground, joining one that already lies there. Deep water carries it to the bank.
@@ -684,8 +700,7 @@ func _burn_torch(dt: float) -> void:
 	_warn("torch", torch_left < 25.0, "Pochodeň dohořívá.")
 	if torch_left <= 0.0:
 		_put_out_torch()
-		torch_left = float(Items.prop("pochoden", "burn_seconds", 180.0))
-		inventory.remove("pochoden", 1)
+		inventory.take("pochoden")
 		Game.say("Pochodeň dohořela.", "warn")
 
 # --- looking at things and using them -----------------------------------------------
@@ -737,10 +752,23 @@ func _update_target(delta: float) -> void:
 			_target = n
 			current_prompt = text
 	var shore := _water_ahead(forward)
-	if shore >= 0.0 and shore * 0.5 + 0.6 < best:
+	# Reeds at the feet would otherwise leave stretches of the bank where a thirsty man cannot drink.
+	var thirsty := vitals.water < THIRSTY and _target != null and _target.is_in_group("resource")
+	if shore >= 0.0 and (thirsty or shore * 0.5 + 0.6 < best):
 		_target = null
 		_water_target = true
 		current_prompt = "Napít se z řeky"
+	prompt_key = _key_for(_target) if _target else "E"
+
+func _key_for(n: Node3D) -> String:
+	if n.has_method("is_depleted") and n.is_depleted():
+		return ""
+	var tool_id: String = n.needs_tool() if n.has_method("needs_tool") else ""
+	if tool_id != "":
+		return "mouse" if equipped == tool_id else ""
+	if n.is_in_group("animals") and n.hold_time(self) <= 0.0:
+		return ""
+	return "E"
 
 ## Distance to water that can be reached with the hands, -1 when there is none.
 func _water_ahead(forward: Vector3) -> float:
@@ -759,7 +787,7 @@ func _water_ahead(forward: Vector3) -> float:
 
 func _update_hold(delta: float) -> void:
 	if _hold_target != null:
-		if not is_instance_valid(_hold_target) or not Input.is_action_pressed("p_use") or _hold_target.get_prompt(self) == "" or _flat_distance(_hold_target) > float(_hold_target.interact_radius()) + 0.4:
+		if not is_instance_valid(_hold_target) or not Input.is_action_pressed("p_use") or _hold_target.get_prompt(self) == "" or _hold_target.hold_time(self) <= 0.0 or _flat_distance(_hold_target) > float(_hold_target.interact_radius()) + 0.4:
 			_cancel_hold()
 			return
 		_hold_time += delta
@@ -785,6 +813,8 @@ func _flat_distance(n: Node3D) -> float:
 	return Vector2(n.global_position.x - global_position.x, n.global_position.z - global_position.z).length()
 
 func _use(target: Node3D) -> void:
+	if target.has_method("is_depleted") and target.is_depleted():
+		return
 	var seconds := float(target.hold_time(self))
 	if seconds <= 0.0:
 		var picks := target.is_in_group("loose")
@@ -930,6 +960,8 @@ func _on_action_hit() -> void:
 		"drink":
 			vitals.drink(DRINK_AMOUNT)
 			_play("drink")
+			if Game.hud and Game.hud.has_method("complete_goal"):
+				Game.hud.complete_goal("drink")
 			if Game.winter() > 0.5:
 				vitals.warmth = maxf(0.0, vitals.warmth - 3.0)
 
@@ -1013,11 +1045,11 @@ func _throw() -> void:
 	# Up to 12 m the spear lands on the crosshair, further away the player has to aim higher.
 	var t := minf(dist, 12.0) / Projectile.SPEED
 	to.y += 0.5 * Projectile.GRAVITY * t * t
-	var uses := int(inventory.wear.get(id, Items.prop(id, "durability", 1)))
-	inventory.wear.erase(id)
-	inventory.remove(id, 1)
+	var uses := int(inventory.take(id)[0])
 	if equipped == "":
 		_regrip = id
+		_attack_live = false
+		_swing_buffer = 0.0
 	var spear := Projectile.new()
 	spear.setup(id, uses)
 	get_parent().add_child(spear)
@@ -1064,7 +1096,7 @@ func save_data() -> Dictionary:
 			loose.append(n.save_state())
 	return {"pos": [global_position.x, global_position.y, global_position.z], "yaw": view.yaw, "pitch": view.pitch, "heading": rotation.y,
 		"inventory": inventory.save_data(), "vitals": vitals.save_data(), "equipped": equipped, "worn": worn,
-		"torch_left": torch_left, "torch_lit": _torch_lit, "wetness": wetness, "loose": loose}
+		"torch_lit": _torch_lit, "wetness": wetness, "loose": loose}
 
 func load_data(d: Dictionary) -> void:
 	var p: Array = d.get("pos", [])
@@ -1081,7 +1113,6 @@ func load_data(d: Dictionary) -> void:
 	vitals.load_data(d.get("vitals", {}))
 	wear(str(d.get("worn", "")))
 	equip(str(d.get("equipped", "")))
-	torch_left = float(d.get("torch_left", 180.0))
 	wetness = float(d.get("wetness", 0.0))
 	if d.get("torch_lit", false) and equipped == "pochoden":
 		_torch_lit = true
@@ -1097,7 +1128,7 @@ func load_data(d: Dictionary) -> void:
 			node.load_state(e)
 		else:
 			node = Bundle.new()
-			node.put(e["items"], e.get("wear", {}))
+			node.bag.load_data(e)
 			node.position = Vector3(e["pos"][0], e["pos"][1], e["pos"][2])
 			get_parent().add_child(node)
 	_snap_visual()

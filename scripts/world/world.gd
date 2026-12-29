@@ -21,6 +21,7 @@ const CELLS := 150
 const CELL := 2.0
 const WALK_LIMIT := 132.0
 const MAX_WADE := 0.62
+const COVER_CELLS := 4
 const OUTCROPS := [[33.0, -24.0, 5], [-64.0, 52.0, 9], [72.0, 44.0, 8], [-92.0, -38.0, 7], [96.0, -52.0, 7], [8.0, 84.0, 6], [-30.0, -26.0, 3]]
 
 var gen := Gen.new()
@@ -45,6 +46,8 @@ var _height_tex: ImageTexture
 var _mask_tex: ImageTexture
 var _boulders := {}
 var _boulder_body := StaticBody3D.new()
+## Ground cover layers: {root, tile, slots}, see _cover().
+var _covers: Array[Dictionary] = []
 
 func _ready() -> void:
 	G.ensure()
@@ -66,6 +69,7 @@ func _step(label: String, f: Callable) -> void:
 func _process(delta: float) -> void:
 	if Game.player:
 		G.put("w_player", Game.player.global_position)
+	_follow_camera()
 	_tick -= delta
 	if _tick > 0.0:
 		return
@@ -105,6 +109,12 @@ func _open(c: Vector2i) -> bool:
 
 func is_walkable(x: float, z: float) -> bool:
 	return absf(x) < HALF_SIZE and absf(z) < HALF_SIZE and _open(_cell(x, z))
+
+## Rock around the cave that is too steep or too close for a body, finer than the walking grid.
+func scrapes_rock(x: float, z: float) -> bool:
+	if z > -33.0 or not gen.in_patch(x, z):
+		return false
+	return absf(gen.height_at(x, z) - Gen.FLOOR_Y) > 0.9 or z < -38.0 and gen.cave_clear(x, z, Gen.FLOOR_Y + 0.7) < 0.35
 
 func _nearest_open(p: Vector2) -> Vector2i:
 	var c := _cell(p.x, p.y)
@@ -228,7 +238,7 @@ func _update_season() -> void:
 	var d: float = Game.day + Game.hour / 24.0
 	autumn = smoothstep(2.6, 6.3, d) * (1.0 - smoothstep(14.5, 15.5, d))
 	G.put("w_autumn", autumn)
-	G.put("w_leaf_drop", smoothstep(6.0, 8.0, d) * (1.0 - smoothstep(15.0, 17.0, d)) * 0.97)
+	G.put("w_leaf_drop", smoothstep(6.0, 8.0, d) * (1.0 - smoothstep(15.0, 17.0, d)))
 	if Game.sky == null:
 		set_snow(Game.winter())
 	for b: Node3D in by_kind.get("bush", []):
@@ -399,7 +409,10 @@ func _terrain_ok(p: Vector2) -> bool:
 	if gen.in_patch(p.x, p.y) and p.y < -33.0:
 		if gen.cave_clear(p.x, p.y) < 0.55 or gen.cave_clear(p.x, p.y, Gen.FLOOR_Y + 0.6) < 0.3:
 			return false
-		return absf(gen.height_at(p.x, p.y) - Gen.FLOOR_Y) < 1.0
+		var bad := 0
+		for i in 25:
+			bad += int(scrapes_rock(p.x + (i % 5 - 2) * 0.45, p.y + (i / 5 - 2) * 0.45))
+		return bad < 7 and absf(gen.height_at(p.x, p.y) - Gen.FLOOR_Y) < 1.0
 	var h := gen.surface_at(p.x, p.y)
 	if h < -MAX_WADE:
 		return false
@@ -459,10 +472,11 @@ func _build_resources() -> void:
 	_flood()
 	_build_shore()
 	var home := Vector2(CAVE_ENTRANCE.x, CAVE_ENTRANCE.z + 3.0)
-	_scatter("deadwood", home, 5.0, 30.0, 12, -5.0)
-	_scatter("flint", home, 9.0, 34.0, 6, -5.0)
-	_scatter("rock", home, 6.0, 34.0, 6, -5.0)
-	_scatter("bush", home, 9.0, 34.0, 8, -5.0)
+	# Nothing on the hill behind the cave: it looks close, but the way up is long.
+	_scatter("deadwood", home, 5.0, 32.0, 16, -5.0, -37.0)
+	_scatter("flint", home, 9.0, 34.0, 6, -5.0, -37.0)
+	_scatter("rock", home, 6.0, 34.0, 6, -5.0, -37.0)
+	_scatter("bush", home, 9.0, 34.0, 8, -5.0, -37.0)
 	for o: Array in OUTCROPS:
 		_scatter("flint", Vector2(o[0], o[1]), 1.0, 9.0, 4)
 		_scatter("rock", Vector2(o[0], o[1]), 1.0, 10.0, 3)
@@ -497,14 +511,14 @@ func _add_resource(kind: String, species: String, variant: int, p: Vector3, scal
 	_taken[_cell(p.x, p.z)] = true
 	return r
 
-func _scatter(kind: String, center: Vector2, rmin: float, rmax: float, count: int, max_z := INF) -> void:
+func _scatter(kind: String, center: Vector2, rmin: float, rmax: float, count: int, max_z := INF, min_z := -INF) -> void:
 	var tries := 0
 	while count > 0 and tries < 4000:
 		tries += 1
 		var a := _rng.randf() * TAU
 		var r := sqrt(_rng.randf_range(rmin * rmin, rmax * rmax))
 		var p := center + Vector2(cos(a), sin(a)) * r
-		if p.y > max_z or absf(p.x) > 124.0 or absf(p.y) > 124.0:
+		if p.y > max_z or p.y < min_z or absf(p.x) > 124.0 or absf(p.y) > 124.0:
 			continue
 		var c := _cell(p.x, p.y)
 		if not _open(c) or _near_taken(c, 1) or gen.path_mask(p.x, p.y) > 0.6 or (p.y < -35.0 and absf(p.x) < 9.0):
@@ -551,10 +565,10 @@ func _place_reeds() -> void:
 	var near := 0
 	for p in shore_points:
 		var c := _cell(p.x, p.z)
-		var close := Vector2(p.x, p.z).distance_to(Vector2(0, -4)) < 34.0
-		if Gen.ford(p.x) > 0.25 or _near_taken(c, 2):
+		var close := p.distance_to(CAVE_ENTRANCE) < 41.0
+		if Gen.ford(p.x) > 0.25 or _near_taken(c, 1 if close else 2):
 			continue
-		if _rng.randf() < (0.55 if close and near < 9 else 0.09):
+		if _rng.randf() < (0.4 if close and near < 7 else 0.12):
 			near += 1 if close else 0
 			_add_resource("reed", "", _rng.randi_range(0, 2), p - Vector3(0, 0.05, 0), _rng.randf_range(0.8, 1.1))
 
@@ -705,30 +719,85 @@ func _build_ground_cover() -> void:
 		"base_color": Color(0.12, 0.20, 0.06), "tip_color": Color(0.30, 0.42, 0.13), "autumn_color": Color(0.55, 0.33, 0.12)}), 0.7, 1.4)
 	_cover("flower", 5200, 80.0, common.merged({"channel": Vector4(0, 0, 0, 0.6), "petals": 1.0, "hardy": 0.0}), 0.8, 1.35)
 
+## One tile of plants repeats over the whole land. It is cut into cells, and 5 x 5 nodes around the camera show whichever
+## cells belong there, so that everything behind the camera is culled.
 func _cover(kind: String, count: int, tile: float, params: Dictionary, smin: float, smax: float) -> void:
 	params["tile"] = tile
-	var mm := MultiMesh.new()
-	mm.transform_format = MultiMesh.TRANSFORM_3D
-	mm.mesh = Flora.mesh(kind)
-	mm.instance_count = count
-	var buf := PackedFloat32Array()
-	buf.resize(count * 12)
-	for i in count:
-		var a := _rng.randf() * TAU
-		var s := _rng.randf_range(smin, smax)
-		var o := i * 12
-		buf[o] = cos(a) * s
-		buf[o + 2] = sin(a) * s
-		buf[o + 3] = _rng.randf() * tile
-		buf[o + 5] = s * _rng.randf_range(0.8, 1.2)
-		buf[o + 8] = -sin(a) * s
-		buf[o + 10] = cos(a) * s
-		buf[o + 11] = _rng.randf() * tile
-	mm.buffer = buf
-	mm.custom_aabb = AABB(Vector3(-400, -10, -400), Vector3(800, 80, 800))
-	var mi := MultiMeshInstance3D.new()
-	mi.name = "Cover_" + kind
-	mi.multimesh = mm
-	mi.material_override = G.material("ground_cover", params)
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(mi)
+	var step := tile / COVER_CELLS
+	var each := count / (COVER_CELLS * COVER_CELLS)
+	var meshes: Array[MultiMesh] = []
+	for c in COVER_CELLS * COVER_CELLS:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = Flora.mesh(kind)
+		mm.instance_count = each
+		var buf := PackedFloat32Array()
+		buf.resize(each * 12)
+		for i in each:
+			var a := _rng.randf() * TAU
+			var s := _rng.randf_range(smin, smax)
+			var o := i * 12
+			buf[o] = cos(a) * s
+			buf[o + 2] = sin(a) * s
+			buf[o + 3] = _rng.randf() * step
+			buf[o + 5] = s * _rng.randf_range(0.8, 1.2)
+			buf[o + 8] = -sin(a) * s
+			buf[o + 10] = cos(a) * s
+			buf[o + 11] = _rng.randf() * step
+		mm.buffer = buf
+		meshes.append(mm)
+	var root := Node3D.new()
+	root.name = "Cover_" + kind
+	add_child(root)
+	var material := G.material("ground_cover", params)
+	var nodes: Array[MultiMeshInstance3D] = []
+	for i in (COVER_CELLS + 1) * (COVER_CELLS + 1):
+		var mi := MultiMeshInstance3D.new()
+		mi.material_override = material
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(mi)
+		nodes.append(mi)
+	_covers.append({"root": root, "step": step, "meshes": meshes, "nodes": nodes, "at": Vector2i(99999, 0)})
+
+func _follow_camera() -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var at := cam.global_position
+	var hidden := _faces_cave_wall(cam)
+	for c in _covers:
+		c["root"].visible = not hidden
+		if hidden:
+			continue
+		var step: float = c["step"]
+		var cell := Vector2i(floori(at.x / step), floori(at.z / step))
+		if c["at"] == cell:
+			continue
+		c["at"] = cell
+		for i in c["nodes"].size():
+			var q := cell + Vector2i(i % (COVER_CELLS + 1), i / (COVER_CELLS + 1)) - Vector2i.ONE * (COVER_CELLS / 2)
+			var mi: MultiMeshInstance3D = c["nodes"][i]
+			mi.multimesh = c["meshes"][posmod(q.y, COVER_CELLS) * COVER_CELLS + posmod(q.x, COVER_CELLS)]
+			mi.position = Vector3(q.x * step, 0, q.y * step)
+			mi.custom_aabb = _cover_box(mi.position, step)
+
+func _cover_box(at: Vector3, size: float) -> AABB:
+	var low := INF
+	var high := -INF
+	var n := maxi(4, int(size / 3.0))
+	for j in n + 1:
+		for i in n + 1:
+			var h := gen.surface_at(at.x + size * i / n, at.z + size * j / n)
+			low = minf(low, h)
+			high = maxf(high, h)
+	return AABB(Vector3(-0.8, low - 1.5, -0.8), Vector3(size + 1.6, high - low + 4.0, size + 1.6))
+
+## Deep in the cave with the mouth out of the picture; nothing that grows outside can be seen.
+func _faces_cave_wall(cam: Camera3D) -> bool:
+	if cam.global_position.z > -42.0 or not is_in_cave(cam.global_position):
+		return false
+	var to := CAVE_ENTRANCE + Vector3(0, 2.0, 0) - cam.global_position
+	var view := get_viewport().get_visible_rect().size
+	var half := tan(deg_to_rad(cam.fov) * 0.5)
+	var corner := atan(half * sqrt(1.0 + pow(view.x / maxf(view.y, 1.0), 2.0)))
+	return (-cam.global_basis.z).angle_to(to) > corner + asin(clampf(7.0 / to.length(), 0.0, 1.0))

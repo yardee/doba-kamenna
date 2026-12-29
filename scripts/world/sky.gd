@@ -129,7 +129,7 @@ func _update(force: bool) -> void:
 	sun.light_energy = smoothstep(-0.03, 0.22, e) * lerpf(1.75, 1.25, winter)
 	sun.light_color = Color(1.0, 0.50, 0.24).lerp(Color(1.0, 0.94, 0.83), smoothstep(0.02, 0.5, e))
 	moon.visible = not sun.visible
-	moon.light_energy = smoothstep(0.02, 0.3, md.y) * 0.55
+	moon.light_energy = smoothstep(0.0, 0.15, md.y) * 0.95
 	moon.light_color = Color(0.56, 0.70, 1.0)
 	sun.basis = Basis.looking_at(-sd, Vector3.UP if absf(sd.y) < 0.98 else Vector3.RIGHT)
 	moon.basis = Basis.looking_at(-md, Vector3.UP if absf(md.y) < 0.98 else Vector3.RIGHT)
@@ -154,7 +154,7 @@ func _update(force: bool) -> void:
 
 	env.ambient_light_color = Color(0.16, 0.22, 0.38).lerp(Color(0.62, 0.70, 0.82), day)
 	env.ambient_light_sky_contribution = lerpf(0.35, 0.85, day)
-	env.ambient_light_energy = lerpf(2.1, 0.85, day)
+	env.ambient_light_energy = lerpf(3.0, 0.85, day)
 
 	env.fog_light_color = horizon.lerp(Color(0.80, 0.70, 0.62), dawn * 0.35 * day)
 	env.fog_light_energy = 1.0

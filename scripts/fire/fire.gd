@@ -10,7 +10,7 @@ const MAX_FUEL := 600.0
 const START_FUEL := 240.0
 ## A freshly rubbed flame lasts at least this long, enough to fetch more wood.
 const IGNITE_FUEL := 60.0
-const WINTER_BURN := 1.5
+const WINTER_BURN := 2.0
 const HEAT := 26.0
 const HEAT_RADIUS := 9.0
 const RELIGHT := {"klacek": 1, "vlakno": 2}

@@ -13,6 +13,7 @@ const FireMenu = preload("res://scripts/ui/fire_menu.gd")
 const TribesmanMenu = preload("res://scripts/ui/tribesman_menu.gd")
 const EndScreen = preload("res://scripts/ui/end_screen.gd")
 const SleepScreen = preload("res://scripts/ui/sleep_screen.gd")
+const Video = preload("res://scripts/ui/video.gd")
 
 const SLEEP_SPEED := 20.0
 const WAKE_HOUR := 6.0
@@ -48,6 +49,8 @@ func _ready() -> void:
 	process_mode = PROCESS_MODE_ALWAYS
 	layer = 10
 	get_viewport().msaa_2d = Viewport.MSAA_4X
+	_fit_picture()
+	get_window().size_changed.connect(_fit_picture)
 	_root = _full(Control.new())
 	_root.theme = Kit.theme()
 	add_child(_root)
@@ -77,6 +80,9 @@ func _ready() -> void:
 		_open_title()
 	elif Game.state != "title":
 		_on_state(Game.state)
+
+func _fit_picture() -> void:
+	Video.apply(get_window())
 
 func _full(c: Control) -> Control:
 	c.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -147,7 +153,15 @@ func close_controls() -> void:
 # --- screens ----------------------------------------------------------
 
 func _can_open() -> bool:
-	return not _sleeping and not _leaving and (Game.state == "playing" or Game.state == "menu")
+	return not _sleeping and not _leaving and not _player_dead() and (Game.state == "playing" or Game.state == "menu")
+
+func _player_dead() -> bool:
+	return is_instance_valid(Game.player) and Game.player.has_method("is_dead") and Game.player.is_dead()
+
+## The world must not go on while the player is in another application. A sleeper sleeps on, any danger wakes him into the pause.
+func _pause_if_away() -> void:
+	if Game.pause_when_away and not Game.focused and _can_open():
+		_open(PauseMenu.new())
 
 func _open(m: Control) -> void:
 	_remove_screen()
@@ -191,6 +205,7 @@ func _on_state(s: String) -> void:
 			if _controls:
 				close_controls()
 			_remove_screen()
+			_pause_if_away.call_deferred()
 		"paused":
 			if _screen == null:
 				_open(PauseMenu.new())
@@ -235,6 +250,8 @@ func _update_mouse() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_IN and _root:
 		_update_mouse()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT and _root:
+		_pause_if_away()
 
 # --- leaving the scene ------------------------------------------------
 
@@ -245,6 +262,7 @@ func start_continue() -> void:
 	_leave("Svět se probouzí", Game.continue_game)
 
 func leave_to_title() -> void:
+	Game.save_game()
 	_leave("", Game.to_title)
 
 func quit_game() -> void:
@@ -282,7 +300,8 @@ func _process(delta: float) -> void:
 	elif Game.state == "playing":
 		if _celebrate_in > 0.0:
 			_celebrate_in -= delta
-			if _celebrate_in <= 0.0:
+			if _celebrate_in <= 0.0 and not _player_dead():
+				Game.save_game()
 				var m := EndScreen.new()
 				m.won = true
 				_open(m)
@@ -323,7 +342,7 @@ func _input(event: InputEvent) -> void:
 			elif _screen:
 				if _screen.closable:
 					_screen.close()
-			elif Game.state == "playing":
+			elif Game.state == "playing" and _can_open():
 				_open(PauseMenu.new())
 		KEY_TAB:
 			get_viewport().set_input_as_handled()
@@ -432,5 +451,4 @@ func wake(text: String, kind := "info") -> void:
 	Game.set_state("playing")
 	if text != "":
 		Game.say(text, kind)
-	if is_instance_valid(Game.player) and not (Game.player.has_method("is_dead") and Game.player.is_dead()):
-		Game.save_game()
+	Game.save_game()

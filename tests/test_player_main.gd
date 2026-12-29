@@ -226,6 +226,7 @@ func _wolves() -> void:
 	player.vitals.health = 100.0
 	player.inventory.load_data({"items": {"sekera": 1, "plast": 1}})
 	player.equip("sekera")
+	game.day = 4
 	game.hour = 23.0
 	await ticks(20)
 	player.view.yaw = 0.0

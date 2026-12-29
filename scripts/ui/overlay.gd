@@ -177,58 +177,60 @@ class Hotbar extends Control:
 		var inv = Game.player.get("inventory")
 		if inv == null:
 			return
-		var bar = Game.player.get("hotbar")
-		var ids: Array = bar if bar is Array and not bar.is_empty() else TOOLS
-		for i in 5:
-			var id: String = ids[i] if i < ids.size() and ids[i] != null else ""
-			var n: int = inv.count(id) if id != "" else 0
-			var on := id != "" and n > 0 and id == last
+		for i in TOOLS.size():
+			var id: String = TOOLS[i]
+			var n: int = inv.count(id)
+			var on := n > 0 and id == last
 			var lift := 8.0 if on else 0.0
 			var r := Rect2(i * (S + 8.0), 14.0 - lift, S, S).grow(3.0 * float(bump.get(id, 0.0)) if on else 0.0)
 			draw_texture_rect(Kit.slot(), r, false, Color(0.96, 0.60, 0.24, 0.96) if on else Color(0.42, 0.36, 0.31, 0.88))
-			if id != "":
-				Icons.draw(self, id, r.grow(-13), 1.0 if n > 0 else 0.16)
+			Icons.draw(self, id, r.grow(-13), 1.0 if n > 0 else 0.16)
 			Kit.text(self, r.position + Vector2(9, 21), str(i + 1), 16, Kit.BONE if n > 0 else Color(Kit.BONE_DIM, 0.6))
 			if n > 1:
 				Kit.text(self, r.position + Vector2(0, S - 14), "%d×" % n, 16, Kit.BONE, HORIZONTAL_ALIGNMENT_RIGHT, S - 9)
 			if n > 0:
-				var ratio := 1.0
-				if id == "pochoden":
-					ratio = _torch_ratio()
-				else:
-					ratio = inv.durability_ratio(id)
+				var ratio: float = inv.durability_ratio(id)
 				if ratio < 0.999:
 					var b := Rect2(r.position.x + 12, r.end.y - 8, S - 24, 5)
 					draw_rect(b.grow(1.5), Color(Kit.CHARCOAL, 0.95))
 					draw_rect(Rect2(b.position, Vector2(b.size.x * ratio, b.size.y)), Kit.BLOOD.lerp(Kit.MOSS, clampf(ratio * 1.5 - 0.2, 0.0, 1.0)))
 		if last != "" and inv.has(last):
 			Kit.text(self, Vector2(0, 2 - 8), Items.item_name(last), 17, Kit.OCHRE, HORIZONTAL_ALIGNMENT_CENTER, size.x, Kit.bold_font())
-	func _torch_ratio() -> float:
-		if not (Game.player.has_method("is_torch_lit") and Game.player.is_torch_lit()):
-			return 1.0
-		for key in ["torch_left", "torch_time", "torch_seconds", "torch_burn"]:
-			var left = Game.player.get(key)
-			if left is float:
-				return clampf(left / float(Items.prop("pochoden", "burn_seconds", 180.0)), 0.0, 1.0)
-		return 1.0
 
 class Prompt extends Control:
 	var text := ""
+	var badge := "E"
 	var hold := 0.0
 	func _draw() -> void:
 		if text == "":
 			return
 		var w := Kit.text_width(text, 21, Kit.bold_font())
-		var total := w + 58.0
+		var total := w + (58.0 if badge != "" else 0.0)
 		var x := (size.x - total) * 0.5
 		draw_texture_rect(Kit.brush(), Rect2(x - 26, 6, total + 56, 52), false, Color(0.09, 0.07, 0.055, 0.82))
 		var c := Vector2(x + 22, 32)
-		draw_texture_rect(Kit.slot(), Rect2(c - Vector2(19, 19), Vector2(38, 38)), false, Color(0.9, 0.78, 0.6))
-		Kit.text(self, c + Vector2(-19, 7), "E", 20, Color("fff6df"), HORIZONTAL_ALIGNMENT_CENTER, 38, Kit.bold_font())
+		if badge == "mouse":
+			_mouse(c)
+		elif badge != "":
+			draw_texture_rect(Kit.slot(), Rect2(c - Vector2(19, 19), Vector2(38, 38)), false, Color(0.9, 0.78, 0.6))
+			Kit.text(self, c + Vector2(-19, 7), badge, 20, Color("fff6df"), HORIZONTAL_ALIGNMENT_CENTER, 38, Kit.bold_font())
 		if hold > 0.0:
 			draw_arc(c, 25, -PI * 0.5, PI * 1.5, 40, Color(Kit.CHARCOAL, 0.9), 9, true)
 			draw_arc(c, 25, -PI * 0.5, -PI * 0.5 + TAU * clampf(hold, 0.0, 1.0), 40, Kit.OCHRE, 6, true)
-		Kit.text(self, Vector2(x + 58, 39), text, 21, Kit.BONE, HORIZONTAL_ALIGNMENT_LEFT, -1, Kit.bold_font())
+		Kit.text(self, Vector2(x + total - w, 39), text, 21, Kit.BONE, HORIZONTAL_ALIGNMENT_LEFT, -1, Kit.bold_font())
+	func _mouse(c: Vector2) -> void:
+		var body := StyleBoxFlat.new()
+		body.bg_color = Kit.BONE
+		body.border_color = Kit.CHARCOAL
+		body.set_border_width_all(2)
+		body.set_corner_radius_all(13)
+		draw_style_box(body, Rect2(c - Vector2(13, 18), Vector2(26, 36)))
+		var left := StyleBoxFlat.new()
+		left.bg_color = Kit.OCHRE
+		left.border_color = Kit.CHARCOAL
+		left.set_border_width_all(2)
+		left.corner_radius_top_left = 13
+		draw_style_box(left, Rect2(c - Vector2(13, 18), Vector2(14, 17)))
 
 class Crosshair extends Control:
 	func _draw() -> void:
@@ -328,8 +330,11 @@ func update(delta: float, in_menu: bool) -> void:
 		text = t if t is String else ""
 		hold = h if h is float else 0.0
 		aiming = a if a is bool else false
-	if text != prompt.text or hold != prompt.hold:
+	var key = Game.player.get("prompt_key") if Game.player else null
+	var badge: String = key if key is String else "E"
+	if text != prompt.text or hold != prompt.hold or badge != prompt.badge:
 		prompt.text = text
+		prompt.badge = badge
 		prompt.hold = hold
 		prompt.queue_redraw()
 	crosshair.visible = aiming

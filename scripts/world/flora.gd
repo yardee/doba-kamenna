@@ -38,6 +38,8 @@ static func mat(kind: String) -> ShaderMaterial:
 		"bush":
 			m = G.material("foliage", {"card": Tex.card("bush"), "color_a": Color(0.15, 0.25, 0.09), "color_b": Color(0.33, 0.43, 0.17), "deciduous": 0.8, "sway": 0.06, "glow": 0.35,
 				"autumn_a": Color(0.66, 0.30, 0.12), "autumn_b": Color(0.60, 0.13, 0.09)})
+		"reed":
+			m = G.material("reed")
 		"rock":
 			m = G.material("rock", rock)
 		"pebble":
@@ -299,9 +301,6 @@ static func _flower(m: ArrayMesh, rng: RandomNumberGenerator) -> void:
 		b.ball(top + Vector3(0, 0.008, 0), Vector3(0.011, 0.008, 0.011), Color(1, 1, 1, 1), 3, 5)
 	b.commit(m, null)
 
-static func reed_material() -> StandardMaterial3D:
-	return plain("reed", Color(1, 1, 1))
-
 static func _reed(m: ArrayMesh, rng: RandomNumberGenerator) -> void:
 	var b := MB.new()
 	for i in 24:
@@ -319,18 +318,14 @@ static func _reed(m: ArrayMesh, rng: RandomNumberGenerator) -> void:
 		var top := base + Vector3(rng.randf_range(-0.1, 0.1), h, rng.randf_range(-0.1, 0.1))
 		b.tube(PackedVector3Array([base, top]), PackedFloat32Array([0.012, 0.007]), 4, Color(0.22, 0.19, 0.08), false)
 		b.ball(top, Vector3(0.028, 0.13, 0.028), Color(0.13, 0.06, 0.025), 5, 6)
-	b.commit(m, _double_sided(reed_material()))
-
-static func _double_sided(m: StandardMaterial3D) -> StandardMaterial3D:
-	m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	return m
+	b.commit(m, mat("reed"))
 
 static func _stubble(m: ArrayMesh, rng: RandomNumberGenerator) -> void:
 	var b := MB.new()
 	for i in 22:
 		var base := Vector3(rng.randfn(), 0, rng.randfn()) * 0.25
 		b.tube(PackedVector3Array([base - Vector3(0, 0.3, 0), base + Vector3(0, rng.randf_range(0.08, 0.2), 0)]), PackedFloat32Array([0.014, 0.012]), 4, Color(0.45, 0.42, 0.22), true)
-	b.commit(m, reed_material())
+	b.commit(m, mat("reed"))
 
 static func crooked(b: MB, rng: RandomNumberGenerator, from: Vector3, to: Vector3, r0: float, r1: float, wobble := 0.05, sides := 6) -> void:
 	var path := PackedVector3Array()

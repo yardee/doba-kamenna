@@ -25,7 +25,7 @@ func _initialize() -> void:
 	var bag = Inventory.new(30.0)
 	var stash = Inventory.new(0.0)
 	bag.add("klacek", 1)
-	stash.add("pazourek", 1)
+	stash.add("kamen", 1)
 	check(not Crafting.craft("sekera", [bag, stash]), "axe needs fibre")
 	stash.add("vlakno", 2)
 	check(Crafting.craft("sekera", [bag, stash]), "axe crafted from bag and stash")

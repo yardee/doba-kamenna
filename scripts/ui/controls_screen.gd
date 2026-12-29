@@ -8,7 +8,7 @@ const KEYS := [
 ]
 const TIPS := [
 	"Hořící oheň drží šelmy od jeskyně. Nenech ho vyhasnout.",
-	"Pochodeň v ruce šelmy zastraší, i když jsi daleko od ohně.",
+	"Hořící pochodeň šelmy zastraší, i když jsi daleko od ohně. Zapálíš ji u ohniště.",
 	"Syrové maso škodí. Upeč ho na ohništi.",
 	"Od sedmého dne je zima. Bez pláště daleko nedojdeš.",
 ]

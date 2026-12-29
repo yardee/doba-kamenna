@@ -141,6 +141,29 @@ func speak(topic: String, text: String, kind: String, cooldown: float, urgent :=
 	_last_talk = ms
 	Game.say(text, kind)
 
+## In autumn people say once a day what they still lack for the snow.
+func worry_about_winter(who: String) -> void:
+	if Game.day < Game.FIRST_WINTER_DAY - 3 or Game.day > Game.FIRST_WINTER_DAY + 1:
+		return
+	var bags: Array = [Game.stash]
+	var hunter := false
+	for m in members:
+		if is_instance_valid(m) and not m.is_dead():
+			bags.append(m.bag)
+			hunter = hunter or m.job == "lov"
+	if Game.player and Game.player.get("inventory"):
+		bags.append(Game.player.inventory)
+	var axe := bags.any(func(b: RefCounted) -> bool: return b.has("sekera"))
+	var text := ""
+	if not axe and not hunter:
+		text = "Blíží se zima. Potřebujeme sekeru na dřevo a lovce s oštěpem."
+	elif not axe:
+		text = "Blíží se zima. Bez sekery dřevo na oheň nenanosíme."
+	elif not hunter:
+		text = "Blíží se zima. Někdo by měl jít na lov, dokud je zvěř."
+	if text != "":
+		speak("winter", "%s: „%s“" % [who, text], "warn", Game.DAY_SECONDS)
+
 func raise_alarm(animal: Node3D) -> void:
 	threat = animal
 	threat_until = now() + 6.0
