@@ -5,8 +5,11 @@ const Species = preload("res://scripts/animals/species.gd")
 
 const TORCH_RESPECT := 6.5
 const WOLF_RING := 5.6
+const LONGEST_FLIGHT := 30.0
 
 var a: CharacterBody3D
+## Turned off by tests that only want the body to walk.
+var think_off := false
 var _timer := 0.0
 var _calm_until := 0.0
 var _time := 0.0
@@ -35,6 +38,8 @@ func _init(owner: CharacterBody3D) -> void:
 	_timer = randf() * 4.0
 
 func think(dt: float) -> void:
+	if think_off:
+		return
 	_time += dt
 	a.hunger = minf(1.0, a.hunger + dt / 260.0)
 	_provoked = maxf(0.0, _provoked - dt)
@@ -79,8 +84,11 @@ func notices(p: Node3D) -> float:
 	if a.state == "graze":
 		sight *= 0.7
 	if d > 4.0 and Game.world.is_in_cave(p.global_position) and not Game.world.is_in_cave(a.global_position):
-		sight = 0.0
-		hearing *= 0.6
+		var lit: bool = Game.fire != null and Game.fire.is_lit()
+		if lit or a.global_position.z < Game.world.CAVE_ENTRANCE.z:
+			sight = 0.0
+		if lit:
+			hearing *= 0.6
 	var r := maxf(maxf(sight, hearing), 5.0)
 	return 0.0 if d >= r else 1.0 - d / r
 
@@ -152,8 +160,8 @@ func on_strike(hit: bool) -> void:
 
 func on_attack_done() -> void:
 	_charges += 1
-	if a.species == "vlk" and a.group.get("attacker") == a:
-		a.group["attacker"] = null
+	if a.species == "vlk" and a in a.group.get("attackers", []):
+		a.group["attackers"].erase(a)
 		var wait := lerpf(3.0, 1.7, a.manager.pressure()) * (2.6 if _alive(a.target) and _has_torch(a.target) else 1.0)
 		a.group["next_attack"] = wait * randf_range(0.8, 1.25)
 
@@ -214,7 +222,7 @@ func on_hurt(culprit: Node3D, amount: float) -> void:
 			else:
 				provoke(culprit)
 		"vlk":
-			if _out_of_reach(culprit) or a.hp < a.max_hp * 0.34:
+			if _out_of_reach(culprit) or a.hp < a.max_hp * 0.34 or a.group.get("leave", false):
 				flee(culprit, 24.0)
 				_pack_morale(culprit)
 			elif a.group.get("mode") != "hunt":
@@ -248,7 +256,7 @@ func _alarm(threat: Node3D) -> void:
 			m.brain.flee(threat)
 
 func flee(threat: Node3D, stop_at := 0.0) -> void:
-	if a.is_dead():
+	if a.is_dead() or threat == a:
 		return
 	_flee_from = threat
 	_flee_point = threat.global_position
@@ -267,7 +275,7 @@ func _think_flee(dt: float) -> void:
 	if is_instance_valid(_flee_from):
 		_flee_point = _flee_from.global_position
 	var d: float = a.flat_distance(_flee_point)
-	if d > _flee_stop and _flee_for > 2.0 or _flee_for > 16.0 and d > 9.0:
+	if d > _flee_stop and _flee_for > 2.0 or _flee_for > 16.0 and d > 9.0 or _flee_for > LONGEST_FLIGHT:
 		a.set_state("calm")
 		a.halt()
 		_timer = randf_range(1.0, 3.0)
@@ -442,9 +450,10 @@ func _warn(p: Node3D, text: String) -> void:
 func _think_boar(dt: float) -> void:
 	match a.state:
 		"charge":
+			var victim: Node3D = a.target
 			_run_down(dt, 2.6, 26.0, 7.0)
-			if a.state != "charge" and _charges >= 3 and _provoked < 6.0:
-				flee(a.target if _alive(a.target) else a)
+			if a.state != "charge" and _charges >= 3 and _provoked < 6.0 and _alive(victim):
+				flee(victim)
 			return
 		"warn":
 			if not _alive(a.target) or _dist(a.target) > 11.0:
@@ -511,7 +520,7 @@ func _start_hunt(victim: Node3D) -> void:
 	var g: Dictionary = a.group
 	g["mode"] = "hunt"
 	g["target"] = victim
-	g["attacker"] = null
+	g["attackers"] = []
 	g["next_attack"] = 2.8
 	g["mode_time"] = 0.0
 	g["safe_time"] = 0.0
@@ -522,7 +531,7 @@ func _stop_hunt(rest: float, sated := false) -> void:
 	var g: Dictionary = a.group
 	g["mode"] = "roam"
 	g["target"] = null
-	g["attacker"] = null
+	g["attackers"] = []
 	g["rest"] = rest
 	for m: Node3D in g["members"]:
 		if _alive(m):
@@ -539,7 +548,8 @@ func _pack_morale(culprit: Node3D) -> void:
 	for m: Node3D in g.get("members", []):
 		if _alive(m):
 			alive += 1
-	if alive > 0 and alive * 2 <= int(g.get("start", 1)):
+	var start := int(g.get("start", 1))
+	if alive > 0 and alive * (3 if Game.winter() > 0.5 else 2) <= start or alive == 1 and start > 1:
 		_stop_hunt(80.0)
 		g["leave"] = true
 		for m: Node3D in g["members"]:
@@ -557,6 +567,10 @@ func _pack_brain(dt: float) -> void:
 		if victim:
 			_start_hunt(victim)
 		return
+	if g.get("leave", false):
+		if not (g["members"] as Array).any(func(m: Node3D) -> bool: return _alive(m) and m.state in ["windup", "attack"]):
+			_stop_hunt(80.0)
+		return
 	g["mode_time"] = float(g["mode_time"]) + dt
 	g["next_attack"] = float(g["next_attack"]) - dt * float(g["met"])
 	var t: Variant = g["target"]
@@ -572,7 +586,7 @@ func _pack_brain(dt: float) -> void:
 	var prey: bool = t.is_in_group("animals")
 	if _out_of_reach(t):
 		g["safe_time"] = float(g["safe_time"]) + dt
-		g["attacker"] = null
+		(g["attackers"] as Array).clear()
 		g["next_attack"] = maxf(float(g["next_attack"]), 1.2)
 		var other := _find_victim(1.0, true)
 		if other and other != t:
@@ -593,10 +607,18 @@ func _pack_brain(dt: float) -> void:
 		a.sound("howl", 0.0)
 		if t.is_in_group("player") and a.manager.may_hint("vlk"):
 			Game.say("Vlci tě obkličují. Drž se čelem k nim, nebo utíkej k ohni.", "danger")
-	if g["attacker"] != null and not _alive(g["attacker"]):
-		g["attacker"] = null
-	if g["met"] and g["attacker"] == null and float(g["next_attack"]) <= 0.0:
-		g["attacker"] = _boldest(t)
+	var attackers: Array = g["attackers"]
+	for i in range(attackers.size() - 1, -1, -1):
+		if not _alive(attackers[i]) or attackers[i].state == "flee":
+			attackers.remove_at(i)
+	if g["met"] and attackers.size() < _attackers_at_once() and float(g["next_attack"]) <= 0.0:
+		var bold := _boldest(t)
+		if bold:
+			attackers.append(bold)
+
+## From the fifth day a pack of three or more comes from two sides.
+func _attackers_at_once() -> int:
+	return 2 if Game.day >= 5 and (a.group["members"] as Array).filter(_alive).size() >= 3 else 1
 
 ## Prefers the wolf standing behind the victim's back.
 func _boldest(t: Node3D) -> Node3D:
@@ -604,7 +626,7 @@ func _boldest(t: Node3D) -> Node3D:
 	var best_score := -INF
 	var back := t.global_basis.z
 	for m: Node3D in a.group["members"]:
-		if not _alive(m) or not m.state in ["circle", "calm"]:
+		if not _alive(m) or not m.state in ["circle", "calm"] or m in a.group["attackers"]:
 			continue
 		var to: Vector3 = m.global_position - t.global_position
 		to.y = 0.0
@@ -663,7 +685,7 @@ func _think_wolf(dt: float) -> void:
 			_start_charge(t)
 		_run_down(dt, 2.3, 60.0, 30.0)
 		return
-	if g["attacker"] == a and not _out_of_reach(t):
+	if a in g["attackers"] and not _out_of_reach(t):
 		_press_attack(t)
 		return
 	_circle_prey(t)
@@ -807,14 +829,15 @@ func _think_bear(dt: float) -> void:
 			if a.state_time > 5.0:
 				_retreat(a.target)
 			return
-		if a.state_time > 1.8 and d < 7.5 or a.state_time > 4.5 and d < 14.0:
+		var too_close: bool = a.state_time > 1.8 and d < 7.5 or a.state_time > 4.5 and d < 14.0
+		if too_close and (_provoked > 0.0 or not _backs_off(a.target)):
 			a.sound("roar", 2.0)
 			_start_charge(a.target)
 		elif a.state_time > 8.0:
 			_retreat(a.target)
 		return
 	if p and _time > _calm_until and not _out_of_reach(p):
-		_warn(p, "Medvěd tě varuje. Pomalu ustup a neutíkej k němu.")
+		_warn(p, "Medvěd tě varuje. Pomalu ustup a nepřibližuj se k němu.")
 		return
 	if a.hunger > 0.85:
 		var prey: Node3D = a.manager.nearest(a.global_position, 14.0, ["jelen", "zajic"] as Array[String])
@@ -823,6 +846,12 @@ func _think_bear(dt: float) -> void:
 			_start_charge(prey)
 			return
 	_wander(dt, 14.0, 0.45)
+
+## Walking away calms a bear; sprinting (above 5 m/s) triggers the chase.
+func _backs_off(p: Node3D) -> bool:
+	var v: Vector3 = a.manager.velocity_of(p).slide(Vector3.UP)
+	var away: Vector3 = (p.global_position - a.global_position).slide(Vector3.UP).normalized()
+	return v.dot(away) > 0.5 and v.length() < 5.0
 
 ## Stops short of a burning torch and thinks it over.
 func _balk(t: Node3D) -> void:

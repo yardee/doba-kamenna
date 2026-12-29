@@ -172,7 +172,7 @@ func wanted() -> Dictionary:
 	var w := Game.winter()
 	var out := {"mamut": [1, 2]}
 	out["zajic"] = [2 if w > 0.5 else 4, 1]
-	out["jelen"] = [1, 4] if d == 1 or w > 0.5 else [2, 3]
+	out["jelen"] = [1, 4] if d == 1 else ([1, 3] if w > 0.5 else [2, 3])
 	out["divocak"] = [0 if d == 1 else 1, 1 if d < 4 else 2]
 	out["medved"] = [1 if d >= 3 and w < 0.35 else 0, 1]
 	out["lev"] = [1 if _lion_day == d and Game.hour > _lion_hour and Game.hour < _lion_hour + LION_HOURS else 0, 1]
@@ -312,7 +312,7 @@ func _far_sound(sound_name: String, at: Vector3) -> void:
 
 func _new_group(species: String, at: Vector3) -> Dictionary:
 	var g := {"id": _next_group, "species": species, "members": [], "home": at, "move_in": randf_range(20.0, 80.0), "mode": "roam",
-		"target": null, "attacker": null, "next_attack": 3.0, "start": 1, "rest": randf_range(3.0, 10.0), "turn": 1.0 if randf() < 0.5 else -1.0}
+		"target": null, "attackers": [], "next_attack": 3.0, "start": 1, "rest": randf_range(3.0, 10.0), "turn": 1.0 if randf() < 0.5 else -1.0}
 	_next_group += 1
 	groups.append(g)
 	return g
@@ -378,6 +378,8 @@ func _spawn_point(species: String, initial: bool) -> Vector3:
 func pick_pasture(species: String, from: Vector3) -> Vector3:
 	var w := Game.world
 	if species == "vlk" and wolf_boldness() > 0.6:
+		if Game.fire and not Game.fire.is_lit() and randf() < 0.5 + 0.4 * pressure():
+			return w.random_land_point(w.CAVE_ENTRANCE + Vector3(0, 0, 7), 0.0, 7.0)
 		if randf() < 0.45 + 0.4 * pressure():
 			var c: Vector3 = _player_pos() if randf() < 0.5 and not w.is_in_cave(_player_pos()) else w.CAVE_ENTRANCE + Vector3(0, 0, 8)
 			return w.random_land_point(c, 16.0, 34.0)
@@ -405,7 +407,7 @@ func _on_died(a: Node3D) -> void:
 	var species: String = a.species
 	var g: Dictionary = a.group
 	if _first_alive(g) == null:
-		_ready_at[species] = _game_time() + float(RETURN_AFTER[species])
+		_ready_at[species] = _game_time() + float(RETURN_AFTER[species]) * (lerpf(1.0, 3.5, Game.winter()) if species == "jelen" else 1.0)
 		groups.erase(g)
 	if species == "vlk" and (_first_alive(g) == null or g.get("leave", false)):
 		_wolf_rest_until = _game_time() + (200.0 if Game.winter() > 0.5 else 300.0)
@@ -512,19 +514,20 @@ func load_data(d: Dictionary) -> void:
 	_lion_hour = float(d.get("lion_hour", 0.0))
 	_wolf_rest_until = float(d.get("wolf_rest", 0.0))
 	var by_id := {}
+	var moved := _relocations(d.get("list", []))
 	for e: Dictionary in d.get("list", []):
 		var species: String = e.get("species", "")
 		if not Species.DATA.has(species):
 			continue
 		var at := Vector3(e["pos"][0], e["pos"][1], e["pos"][2])
 		var dead := bool(e.get("dead", false))
-		if not dead and _hostile(species) and not _allowed(species, at):
-			var fresh := _spawn_point(species, true)
-			if fresh == Vector3.INF:
-				continue
-			at = fresh
-			e["home"] = [at.x, at.y, at.z]
 		var id := int(e.get("group", 0))
+		if not dead and moved.has(id):
+			var den: Vector3 = moved[id]
+			if den == Vector3.INF:
+				continue
+			at = Game.world.random_land_point(den, 0.0, 5.0)
+			e["home"] = [den.x, den.y, den.z]
 		if not by_id.has(id):
 			by_id[id] = _new_group(species, at)
 			by_id[id]["leave"] = bool(e.get("leave", false))
@@ -541,3 +544,15 @@ func load_data(d: Dictionary) -> void:
 	for i in range(groups.size() - 1, -1, -1):
 		if _first_alive(groups[i]) == null:
 			groups.remove_at(i)
+
+## Packs saved too close to the player start the loaded game somewhere else, but together: group id -> new place.
+func _relocations(list: Array) -> Dictionary:
+	var out := {}
+	for e: Dictionary in list:
+		var species: String = e.get("species", "")
+		var id := int(e.get("group", 0))
+		if out.has(id) or bool(e.get("dead", false)) or not _hostile(species):
+			continue
+		if not _allowed(species, Vector3(e["pos"][0], e["pos"][1], e["pos"][2])):
+			out[id] = _spawn_point(species, true)
+	return out

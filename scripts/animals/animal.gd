@@ -242,17 +242,16 @@ func _path_dir() -> Vector3:
 func _advance(step: Vector3, delta: float) -> void:
 	var p := global_position
 	var n := p + step
-	var stuck_cell: bool = not Game.world.is_walkable(p.x, p.z)
-	if not stuck_cell and not can_stand(n):
+	if not _may_step(p, n):
 		var along := Vector3(step.x, 0, 0)
 		var across := Vector3(0, 0, step.z)
 		if absf(step.x) < absf(step.z):
 			var swap := along
 			along = across
 			across = swap
-		if along.length() > step.length() * 0.3 and can_stand(p + along):
+		if along.length() > step.length() * 0.3 and _may_step(p, p + along):
 			n = p + along
-		elif across.length() > step.length() * 0.3 and can_stand(p + across):
+		elif across.length() > step.length() * 0.3 and _may_step(p, p + across):
 			n = p + across
 		else:
 			speed *= 0.5
@@ -311,9 +310,8 @@ func can_stand(p: Vector3) -> bool:
 	var w := Game.world
 	if not w.is_walkable(p.x, p.z):
 		return false
-	if p.z < -33.0 and p.z > -66.0 and absf(p.x) < 16.0:
-		if absf(w.height_at(p.x, p.z) - w.FIRE_POS.y) > 0.9 or p.z < -38.0 and w.gen.cave_clear(p.x, p.z, w.FIRE_POS.y + 0.7) < 0.35:
-			return false
+	if w.scrapes_rock(p.x, p.z):
+		return false
 	if not may_enter_cave and w.is_in_cave(Vector3(p.x, 3.5, p.z)):
 		var here := global_position
 		return w.is_in_cave(Vector3(here.x, 3.5, here.z))
@@ -325,6 +323,15 @@ func can_stand(p: Vector3) -> bool:
 	if c > 0.6 and _path_i >= _path.size():
 		return w.is_walkable(p.x + c, p.z) and w.is_walkable(p.x - c, p.z) and w.is_walkable(p.x, p.z + c) and w.is_walkable(p.x, p.z - c)
 	return true
+
+## Whoever already stands where nobody should may walk on until the ground is good again.
+func _may_step(p: Vector3, n: Vector3) -> bool:
+	if can_stand(n):
+		return true
+	var w := Game.world
+	if not w.is_walkable(p.x, p.z):
+		return true
+	return w.scrapes_rock(p.x, p.z) and w.is_walkable(n.x, n.z) and not fire_blocks(n)
 
 ## A burning hearth keeps predators out of its ring. One caught inside by a new fire may move freely, the brain leads it out.
 func fire_blocks(p: Vector3) -> bool:
@@ -466,7 +473,7 @@ func _strike() -> void:
 			continue
 		to.y = 0.0
 		var d := to.length()
-		if d > reach or (d > 0.7 and to.normalized().dot(_lunge_dir) < 0.62):
+		if d > reach or (d > 0.7 and to.normalized().dot(_lunge_dir) < 0.62) or species != "mamut" and _shielded(v):
 			continue
 		if hit and species in ["vlk", "divocak"]:
 			break
@@ -482,6 +489,13 @@ func _strike() -> void:
 	elif species != "vlk":
 		sound("whoosh", -4.0)
 	brain.on_strike(hit)
+
+## A trunk or a boulder between the jaws and the victim.
+func _shielded(v: Node3D) -> bool:
+	var from := global_position + Vector3.UP * minf(1.0, float(data["body"][2]) * 0.7)
+	var q := PhysicsRayQueryParameters3D.create(from, v.global_position + Vector3.UP * 0.9, 1)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	return not hit.is_empty() and hit["collider"].name != "Ground"
 
 func flat_distance(p: Vector3) -> float:
 	return Vector2(p.x - global_position.x, p.z - global_position.z).length()
@@ -505,7 +519,7 @@ func take_damage(amount: float, from: Node3D) -> void:
 		_bleed = 0.7
 	if state != "attack":
 		model.play("hurt")
-	if species in ["vlk", "divocak"] and state == "windup":
+	if species in ["vlk", "divocak"] and state == "windup" and state_time < float(data["windup"]) * 0.6:
 		set_state("recover")
 	brain.on_hurt(culprit, amount)
 

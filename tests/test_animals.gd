@@ -1,6 +1,7 @@
 extends Node3D
 ## Wildlife checks in the real game. A player death would delete user://save.json, so his health is kept up.
 ## godot --headless --fixed-fps 60 --path . tests/test_animals.tscn -- logic
+## godot --headless --fixed-fps 60 --path . tests/test_animals.tscn -- rules
 ## godot --headless --fixed-fps 60 --path . tests/test_animals.tscn -- soak <first day> <last day> [immortal]
 
 const SYSTEMS := ["world/world", "world/sky", "fire/fire", "animals/animal_manager", "tribe/tribe", "player/player"]
@@ -28,6 +29,9 @@ func _ready() -> void:
 	await _frames(5)
 	if mode == "soak":
 		await _soak(int(args[2]), args.has("immortal"))
+	elif mode == "rules":
+		seed(5)
+		await _rules()
 	else:
 		await _logic()
 	print("RESULT ", "OK" if failed == 0 else "FAILED %d" % failed, " checks ", checks)
@@ -208,7 +212,7 @@ func _logic() -> void:
 	print("wolves")
 	_clear()
 	Game.day = 4
-	Game.hour = 22.5
+	Game.hour = 21.0
 	_put_player(field)
 	var wolves: Array[Node3D] = []
 	var den: Vector3 = w.random_land_point(field, 15.0, 18.0)
@@ -419,3 +423,202 @@ func _logic() -> void:
 	f.scare(p.global_position)
 	await _seconds(1.5)
 	check(f.position.distance_to(p.global_position) > gap + 1.0, "a startled fish darts away")
+
+# --- rules ---
+
+func _pack(n: int, at: Vector3, spread := 3.0) -> Array[Node3D]:
+	var out: Array[Node3D] = []
+	for i in n:
+		out.append(Game.animals.spawn("vlk", Game.world.random_land_point(at, 0.0, spread)))
+	return out
+
+func _rules() -> void:
+	var m := Game.animals
+	var w := Game.world
+	var p := Game.player
+	_hide_tribe()
+	_clear()
+	p.set_physics_process(false)
+	var field: Vector3 = w.random_land_point(w.ground_point(-50, 44), 0.0, 4.0)
+
+	print("boar loses its victim")
+	Game.hour = 12.0
+	_put_player(field)
+	var boar: Node3D = m.spawn("divocak", field + Vector3(0, 0, 6))
+	boar.brain.provoke(p)
+	boar.brain._charges = 3
+	boar.brain._provoked = 0.0
+	_put_player(w.ground_point(60, 80))
+	for i in 60 * 5:
+		await get_tree().physics_frame
+		if boar.state != "charge":
+			break
+	check(boar.brain._flee_from != boar, "a boar never flees from itself")
+	await _seconds(20.0)
+	check(boar.state != "flee", "and calms down (%s)" % boar.state)
+	boar.brain.flee(boar)
+	await _seconds(35.0)
+	check(boar.state != "flee", "no flight lasts for ever")
+
+	print("a bear lets go of whoever backs away")
+	Game.hour = 12.0
+	Game.day = 8
+	for from_d: float in [6.0, 9.0, 12.0]:
+		for speed: float in [1.2, 3.5]:
+			_clear()
+			_put_player(field)
+			p.vitals.health = 100.0
+			var bear: Node3D = m.spawn("medved", field + Vector3(-from_d, 0, 0))
+			bear.brain._warn(p, "")
+			var charged := false
+			for i in 60 * 14:
+				var gap: Vector3 = (p.global_position - bear.global_position).slide(Vector3.UP)
+				if i > 40 and gap.length() < 24.0:
+					var to: Vector3 = p.global_position + gap.normalized() * speed / 60.0
+					p.global_position = w.ground_point(to.x, to.z)
+				await get_tree().physics_frame
+				p.vitals.health = 100.0
+				charged = charged or bear.state in ["charge", "windup", "attack"]
+			check(not charged, "from %.0f m at %.1f m/s" % [from_d, speed])
+	_clear()
+	_put_player(field)
+	var angry: Node3D = m.spawn("medved", field + Vector3(-6, 0, 0))
+	angry.brain._warn(p, "")
+	var came := false
+	for i in 60 * 6:
+		await get_tree().physics_frame
+		p.vitals.health = 100.0
+		came = came or angry.state == "charge"
+	check(came, "but charges at whoever stays")
+	Game.day = 1
+
+	print("no dead ends around the cave")
+	Game.hour = 12.0
+	Game.fire.extinguish()
+	_put_player(field)
+	var frozen := 0
+	var tried := 0
+	for species: String in ["vlk", "jelen", "medved"]:
+		for z in range(-69, -29, 2):
+			_clear()
+			var here: Array[Node3D] = []
+			for x in range(-23, 25, 2):
+				for off in [Vector2(-0.7, -0.7), Vector2(0.7, 0.7)]:
+					var q := Vector3(x + off.x, 0, z + off.y)
+					if not w.is_walkable(q.x, q.z):
+						continue
+					var a: Node3D = m._add(species, w.ground_point(q.x, q.z), m._new_group(species, q))
+					a.brain.think_off = true
+					a.may_enter_cave = true
+					a.go_to(w.ground_point(-40, -20), 6.0)
+					here.append(a)
+			var from := here.map(func(a: Node3D) -> Vector3: return a.global_position)
+			for k in 4:
+				await _seconds(1.5)
+				for a in here:
+					a.go_to(w.ground_point(-40, -20), 6.0)
+			for i in here.size():
+				tried += 1
+				if here[i].global_position.distance_to(from[i]) < 3.0:
+					frozen += 1
+					if frozen < 12:
+						print("    frozen ", species, " ", from[i], " now ", here[i].global_position, " moving ", here[i].moving, " speed ", here[i].speed, " path ", here[i]._path, here[i]._path_i)
+	check(frozen == 0, "nobody freezes near the cave (%d of %d)" % [frozen, tried])
+
+	print("a dead fire invites wolves in")
+	for day: int in [3, 6, 9]:
+		_clear()
+		Game.day = day
+		Game.hour = 20.7
+		_put_player(w.FIRE_POS + Vector3(-2.5, 0, 2.0))
+		_pack(3, w.ground_point(20, 25), 6.0)
+		var hunted := false
+		var inside := false
+		for i in 60 * 170:
+			await get_tree().physics_frame
+			p.vitals.health = 100.0
+			for a: Node3D in m.living:
+				hunted = hunted or a.group.get("mode") == "hunt" and a.group.get("target") in m.people
+				inside = inside or w.is_in_cave(a.global_position)
+			if hunted and inside:
+				break
+		check(hunted and inside, "day %d: hunted %s, inside %s" % [day, hunted, inside])
+	Game.fire.ignite()
+	Game.fire.fuel = 600.0
+
+	print("dawn ends the hunt")
+	_clear()
+	Game.day = 4
+	Game.hour = 22.0
+	_put_player(field)
+	var wolves := _pack(3, field + Vector3(9, 0, 0))
+	wolves[0].brain._start_hunt(p)
+	await _seconds(2.0)
+	m._send_away(wolves[0].group)
+	await _seconds(4.0)
+	check(wolves[0].group["mode"] != "hunt", "a pack told to leave stops hunting")
+	p.vitals.health = 100.0
+	wolves[0].take_damage(5.0, p)
+	await _seconds(0.5)
+	check(wolves[0].group["mode"] != "hunt" and wolves[0].state == "flee", "a hit makes it run, not hunt (%s)" % wolves[0].state)
+
+	print("a strong pack attacks from two sides")
+	for day: int in [4, 9]:
+		_clear()
+		Game.day = day
+		Game.hour = 21.2
+		_put_player(field)
+		wolves = _pack(4, field + Vector3(12, 0, 0))
+		wolves[0].brain._start_hunt(p)
+		var most := 0
+		for i in 60 * 40:
+			await get_tree().physics_frame
+			p.vitals.health = 100.0
+			most = maxi(most, wolves.filter(func(a: Node3D) -> bool: return a.state in ["windup", "attack"]).size())
+		check(most == (1 if day < 5 else 2), "day %d: at most %d at once" % [day, most])
+
+	print("a trunk stops a bite")
+	Game.day = 1
+	Game.hour = 12.0
+	var trunk: Node3D
+	for t: Node3D in w.by_kind["tree"]:
+		if t.position.distance_to(field) < 70.0 and [Vector3(0, 0, 0.75), Vector3(0, 0, -1.1)].all(func(o: Vector3) -> bool: return absf(w.height_at(t.position.x, t.position.z + o.z) - t.position.y) < 0.3):
+			trunk = t
+			break
+	for species: String in ["lev", "vlk", "mamut"]:
+		_clear()
+		p.global_position = w.ground_point(trunk.position.x, trunk.position.z + 0.75)
+		p.vitals.health = 100.0
+		await _frames(2)
+		var a: Node3D = m._add(species, w.ground_point(trunk.position.x, trunk.position.z - 0.75), m._new_group(species, trunk.position))
+		await _frames(2)
+		a._lunge_dir = Vector3(0, 0, 1)
+		a._strike()
+		check((p.vitals.health < 100.0) == (species == "mamut"), "%s through a trunk: %.0f health" % [species, p.vitals.health])
+
+	print("a pack stays together over a save")
+	_clear()
+	Game.day = 4
+	Game.hour = 22.0
+	_put_player(w.CAVE_ENTRANCE + Vector3(0, 0, 4))
+	_pack(4, w.CAVE_ENTRANCE + Vector3(0, 0, 24), 3.0)
+	var text := JSON.stringify(m.save_data())
+	m.load_data(JSON.parse_string(text))
+	var spread := 0.0
+	for a: Node3D in m.living:
+		spread = maxf(spread, a.global_position.distance_to(m.living[0].global_position))
+	check(m.living.size() == 4 and spread < 14.0, "%d wolves within %.0f m" % [m.living.size(), spread])
+	check(m.living.all(func(a: Node3D) -> bool: return a.global_position.distance_to(p.global_position) > 40.0), "and not next to the player")
+
+	print("deer come back slowly in winter")
+	var waits := {}
+	for day: int in [3, 10]:
+		_clear()
+		Game.day = day
+		Game.hour = 12.0
+		var deer: Node3D = m.spawn("jelen", field)
+		deer.take_damage(1000.0, p)
+		waits[day] = float(m._ready_at["jelen"]) - m._game_time()
+	check(waits[10] > waits[3] * 2.5, "%.0f s in summer, %.0f s in winter" % [waits[3], waits[10]])
+	_clear()
+	p.set_physics_process(true)
