@@ -179,6 +179,13 @@ static func _paint(ci: CanvasItem, id: String, a: float) -> void:
 			_line(ci, [40, 52, 60, 58], Color("6f6430", a), 3)
 			_line(ci, [44, 42, 64, 48], Color("6f6430", a), 3)
 			_flame(ci, 62, 32, 0.62, a)
+		"hul":
+			_stroke(ci, [80, 12, 62, 36, 40, 62, 26, 80], Color("9b7040", a), 9)
+			_poly(ci, [34, 62, 44, 71, 26, 92, 12, 95, 16, 82], Color("d8b27a", a))
+			_line(ci, [38, 68, 18, 91], Color("a57b4a", a), 2.5)
+			_line(ci, [76, 18, 60, 39, 44, 58], Color("c99b60", a), 2.5)
+			_stroke(ci, [64, 24, 74, 33], Color("c2b36f", a), 4, 2)
+			_stroke(ci, [59, 30, 69, 39], Color("c2b36f", a), 4, 2)
 		"plast":
 			_blob(ci, [36, 16, 50, 24, 64, 16, 78, 34, 88, 78, 68, 90, 50, 82, 32, 90, 12, 78, 22, 34], Color("7d5a3a", a))
 			_blob(ci, [34, 12, 50, 26, 66, 12, 74, 26, 62, 38, 50, 40, 38, 38, 26, 26], Color("c8a677", a))

@@ -8,13 +8,15 @@ var _from := Vector3.ZERO
 var _to := Vector3.ZERO
 var _victim: Node3D
 var _t := 0.0
+var _lift := 0.5
 var _flight := 0.5
 
-func launch(from: Vector3, to: Vector3, victim: Node3D) -> void:
+func launch(from: Vector3, to: Vector3, victim: Node3D, lift := 0.5) -> void:
 	add_child(Tool.build("ostep"))
 	_from = from
 	_to = to
 	_victim = victim
+	_lift = lift
 	_flight = maxf(0.12, from.distance_to(to) / SPEED)
 	_place(0.0)
 
@@ -24,7 +26,7 @@ func step(dt: float) -> bool:
 		return false
 	_t = minf(_t + dt, _flight)
 	if is_instance_valid(_victim):
-		_to = _victim.global_position + Vector3.UP * 0.5
+		_to = _victim.global_position + Vector3.UP * _lift
 	_place(_t / _flight)
 	landed = _t >= _flight
 	return landed

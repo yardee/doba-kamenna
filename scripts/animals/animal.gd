@@ -18,12 +18,17 @@ const AIM_LEAD := 0.22
 ## Tribe members cannot dodge the way a player can, so predators hurt them less.
 const TRIBE_MERCY := 0.6
 const GRAVITY_SNAP := 14.0
+## How long a beast that survived the stakes needs to dig its way out of a pit.
+const PIT_SECONDS := 120.0
+const PIT_WARNING := 25.0
+const SCRAMBLE_SECONDS := 1.8
+const SCRAMBLE_REACH := 5.0
 
 var species := ""
 var data := {}
 var hp := 1.0
 var max_hp := 1.0
-## calm, graze, alert, flee, stalk, circle, warn, charge, windup, attack, recover, feed, dead
+## calm, graze, alert, flee, stalk, circle, warn, charge, windup, attack, recover, feed, trapped, dead
 var state := "calm"
 var state_time := 0.0
 var target: Node3D
@@ -54,6 +59,9 @@ var want_speed := 0.0
 var face_dir := Vector3.ZERO
 var may_enter_cave := false
 var cornered := 0.0
+## The pit this animal lies in, null elsewhere.
+var pit: Node3D
+var pit_left := 0.0
 
 var _path := PackedVector3Array()
 var _path_i := 0
@@ -74,6 +82,9 @@ var _bleed_drop := 0.0
 var _was_wet := false
 var _clock := 0.0
 var _sinking := false
+var _fall_speed := 0.0
+var _landed := false
+var _lash_in := 0.0
 
 func setup(new_species: String, at: Vector3, new_manager: Node3D) -> void:
 	species = new_species
@@ -126,7 +137,7 @@ func is_predator() -> bool:
 	return Species.is_predator(species)
 
 func set_state(s: String) -> void:
-	if state == "dead":
+	if state == "dead" or state == "trapped" and s != "dead":
 		return
 	state = s
 	state_time = 0.0
@@ -153,9 +164,10 @@ func tick(delta: float) -> void:
 	match state:
 		"windup": _tick_windup(delta)
 		"attack": _tick_attack(delta)
+		"trapped": _tick_trapped(delta)
 		_: _tick_walk(delta)
 	model.set_motion(speed)
-	if lod < 2:
+	if lod < 2 and state != "trapped":
 		_align(delta)
 
 func go_to(p: Vector3, move_speed: float) -> void:
@@ -267,6 +279,10 @@ func _advance(step: Vector3, delta: float) -> void:
 	velocity = (n - p) / maxf(delta, 0.0001)
 	global_position = n
 	_wade()
+	if species != "zajic":
+		var trap: Node3D = Game.world.pits.breaking(n + forward() * float(data["body"][1]) * 0.5)
+		if trap:
+			fall_into(trap)
 
 func _settle(delta: float) -> void:
 	var p := global_position
@@ -375,8 +391,8 @@ func _align(delta: float) -> void:
 	var p := global_position
 	var f := forward() * float(data["body"][1]) * 0.8
 	var s := Vector3(-f.z, 0, f.x).normalized() * 0.5
-	var pitch := atan2(w.height_at(p.x + f.x, p.z + f.z) - w.height_at(p.x - f.x, p.z - f.z), f.length() * 2.0)
-	var roll := atan2(w.height_at(p.x - s.x, p.z - s.z) - w.height_at(p.x + s.x, p.z + s.z), 1.0)
+	var pitch := atan2(w.gen.height_at(p.x + f.x, p.z + f.z) - w.gen.height_at(p.x - f.x, p.z - f.z), f.length() * 2.0)
+	var roll := atan2(w.gen.height_at(p.x - s.x, p.z - s.z) - w.gen.height_at(p.x + s.x, p.z + s.z), 1.0)
 	var k := 1.0 - exp(-7.0 * delta)
 	_tilt = _tilt.lerp(Vector2(clampf(pitch, -0.5, 0.5) * 0.85, clampf(roll, -0.35, 0.35) * 0.45), k)
 	model.rotation = Vector3(_tilt.x, 0, _tilt.y)
@@ -398,6 +414,122 @@ func _on_footstep() -> void:
 func sound(sound_name: String, db := 0.0) -> void:
 	if Game.audio:
 		Game.audio.play(sound_name, global_position + Vector3.UP * float(data["body"][2]) * 0.8, db)
+
+# --- pits ---
+
+func fall_into(trap: Node3D) -> void:
+	halt()
+	speed = 0.0
+	velocity = Vector3.ZERO
+	model.stop_action()
+	set_state("trapped")
+	pit = trap
+	pit.occupant = self
+	pit_left = PIT_SECONDS
+	_landed = false
+	_fall_speed = 0.0
+	_lash_in = 2.5
+	trap.collapse()
+
+func _tick_trapped(delta: float) -> void:
+	# Leaning back keeps the tusks of a mammoth out of the wall.
+	var long: bool = species == "mamut"
+	var middle := pit.global_position - forward() * (0.35 if long else 0.0)
+	var k := 1.0 - exp(-6.0 * delta)
+	global_position.x = lerpf(global_position.x, middle.x, k)
+	global_position.z = lerpf(global_position.z, middle.z, k)
+	if not _landed:
+		_fall_speed += 19.0 * delta
+		global_position.y = maxf(pit.floor_height(), global_position.y - _fall_speed * delta)
+		if global_position.y <= pit.floor_height() + 0.01:
+			_land_in_pit()
+		return
+	pit_left -= delta
+	model.rotation = Vector3(sin(_clock * 2.3) * 0.03 + (0.2 if long else 0.0), 0, sin(_clock * 1.7) * 0.04)
+	var warn_at := PIT_WARNING
+	if pit_left <= warn_at and pit_left + delta > warn_at:
+		sound("trumpet" if species == "mamut" else "roar", 4.0)
+		if pit.flat_distance(manager._player_pos()) < 40.0:
+			Game.say("%s se hrabe ven z jámy!" % data["name"], "danger")
+	if pit_left <= 0.0:
+		_scramble(delta)
+		return
+	_lash_out(delta)
+	rotation.y = yaw
+
+func _land_in_pit() -> void:
+	_landed = true
+	var armed: bool = pit.stakes
+	pit.set_stakes(false)
+	sound("tree_fall", 0.0)
+	if species == "mamut":
+		sound("trumpet", 4.0)
+	if armed:
+		take_damage(pit.STAKE_DAMAGE, null)
+	if state == "trapped" and pit.flat_distance(manager._player_pos()) < 40.0:
+		Game.say("%s je v jámě! Dobij ho oštěpy a drž se dál od okraje." % data["name"], "good")
+
+## Whoever comes to the edge in front of it gets hit; from the sides and from behind it is safe.
+func _lash_out(delta: float) -> void:
+	var foe: Node3D = null
+	var best := float(data["reach"]) + 0.8
+	for m: Node3D in manager.people:
+		var d := flat_distance(m.global_position)
+		if d < best and not m.is_dead():
+			best = d
+			foe = m
+	if foe:
+		var to := foe.global_position - global_position
+		yaw += clampf(angle_difference(yaw, atan2(-to.x, -to.z)), -0.6 * delta, 0.6 * delta)
+	var before := _lash_in
+	_lash_in -= delta
+	var spec := Meshes.get_spec(species)
+	var hit_at := float(spec["attack_time"]) * float(spec["hit"])
+	if before > hit_at + 0.6 and _lash_in <= hit_at + 0.6:
+		if foe == null:
+			_lash_in = before
+			return
+		model.play("alert")
+		sound("trumpet" if species == "mamut" else "growl", 0.0)
+	elif before > hit_at and _lash_in <= hit_at:
+		model.stop_action()
+		model.play("attack")
+	elif _lash_in <= 0.0:
+		_lash_in = randf_range(2.6, 3.8)
+		_lunge_dir = forward()
+		_strike()
+
+func _scramble(delta: float) -> void:
+	var before := pit_left + delta
+	if before > 0.0:
+		_lunge_dir = _way_out()
+	var t := clampf(-pit_left / SCRAMBLE_SECONDS, 0.0, 1.0)
+	var at := pit.global_position + _lunge_dir * SCRAMBLE_REACH * smoothstep(0.1, 1.0, t)
+	yaw += clampf(angle_difference(yaw, atan2(-_lunge_dir.x, -_lunge_dir.z)), -3.0 * delta, 3.0 * delta)
+	rotation.y = yaw
+	at.y = lerpf(pit.floor_height(), Game.world.gen.height_at(at.x, at.z), smoothstep(0.0, 0.6, t))
+	global_position = at
+	model.rotation.x = 0.45 * sin(t * PI)
+	speed = SCRAMBLE_REACH / SCRAMBLE_SECONDS
+	if t >= 1.0:
+		_leave_pit()
+
+func _way_out() -> Vector3:
+	for i in 12:
+		var dir := forward().rotated(Vector3.UP, (i + 1) / 2 * (TAU / 12.0) * (1.0 if i % 2 == 0 else -1.0))
+		var p := pit.global_position + dir * SCRAMBLE_REACH
+		if Game.world.is_walkable(p.x, p.z):
+			return dir
+	return forward()
+
+func _leave_pit() -> void:
+	pit.occupant = null
+	pit = null
+	state = "calm"
+	state_time = 0.0
+	model.rotation = Vector3.ZERO
+	global_position.y = Game.world.height_at(global_position.x, global_position.z)
+	brain.on_escape()
 
 # --- attack ---
 
@@ -547,7 +679,7 @@ func _die(culprit: Node3D) -> void:
 	halt()
 	speed = 0.0
 	velocity = Vector3.ZERO
-	killed_by_player = culprit != null and culprit.is_in_group("player") or _last_player_hit > _clock - 60.0 and _last_player_hit >= 0.0
+	killed_by_player = pit != null or culprit != null and culprit.is_in_group("player") or _last_player_hit > _clock - 60.0 and _last_player_hit >= 0.0
 	set_state("dead")
 	died_at = now()
 	loot = (data["loot"] as Dictionary).duplicate()
@@ -627,7 +759,7 @@ func hold_time(player) -> float:
 	return float(data["skin_time"]) if _has_klin(player) else 0.0
 
 func interact_radius() -> float:
-	return data["radius"]
+	return maxf(4.2, data["radius"]) if pit else float(data["radius"])
 
 func _has_klin(player) -> bool:
 	var bag: Variant = player.get("inventory") if player else null
@@ -678,7 +810,8 @@ func save_data() -> Dictionary:
 	var p := global_position
 	return {"species": species, "pos": [snappedf(p.x, 0.01), snappedf(p.y, 0.01), snappedf(p.z, 0.01)], "yaw": snappedf(yaw, 0.01),
 		"hp": hp, "home": [home.x, home.y, home.z], "hunger": hunger, "scale": size_scale, "bleed": _bleed,
-		"dead": state == "dead", "loot": loot.duplicate(), "skinned": skinned, "died_at": died_at, "spoiled": spoiled}
+		"dead": state == "dead", "loot": loot.duplicate(), "skinned": skinned, "died_at": died_at, "spoiled": spoiled,
+		"in_pit": pit != null, "pit_left": maxf(pit_left, 0.1)}
 
 func load_data(d: Dictionary) -> void:
 	yaw = float(d.get("yaw", 0.0))
@@ -691,6 +824,15 @@ func load_data(d: Dictionary) -> void:
 	var h: Array = d.get("home", [])
 	if h.size() == 3:
 		home = Vector3(h[0], h[1], h[2])
+	if bool(d.get("in_pit", false)):
+		pit = Game.world.pits.at(global_position, 1.5)
+	if pit:
+		pit.occupant = self
+		pit_left = float(d.get("pit_left", PIT_SECONDS))
+		_landed = not pit.stakes
+		global_position.y = pit.floor_height() if _landed else pit.global_position.y
+		state = "trapped"
+		_lash_in = 2.5
 	if bool(d.get("dead", false)):
 		state = "dead"
 		skinned = bool(d.get("skinned", false))
@@ -700,4 +842,5 @@ func load_data(d: Dictionary) -> void:
 			loot[id] = int(d["loot"][id])
 		model.set_dead_pose()
 		_become_carcass()
-	_align(1.0)
+	if pit == null:
+		_align(1.0)

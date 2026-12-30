@@ -40,6 +40,7 @@ void fragment() {
 	vec3 w = tri_weights(n);
 	float sky = COLOR.r;
 	float inside = COLOR.g;
+	float pit = COLOR.b;
 	vec4 mask = texture(mask_tex, (wpos.xz + 150.5) / 301.0);
 	mask = mix(mask, vec4(0.25, 0.75, 0.0, 0.0), far_mode);
 
@@ -75,13 +76,15 @@ void fragment() {
 	float shore = (1.0 - smoothstep(0.35, 0.95, wpos.y + (mid - 0.5) * 0.8)) * (1.0 - far_mode);
 	ground = mix(ground, sand, shore);
 	ground = mix(ground, dirt * vec3(1.25, 1.15, 1.05), inside);
+	ground = mix(ground, dirt * mix(0.6, 1.0, r3), pit);
 
 	float rocky = 1.0 - smoothstep(0.66, 0.83, n.y + (r1 - 0.5) * 0.22 + (r2 - 0.5) * 0.1);
 	rocky = mix(rocky, max(rocky, smoothstep(28.0, 90.0, wpos.y + (r1 - 0.5) * 60.0) * 0.85), far_mode);
+	rocky *= 1.0 - pit;
 	vec3 col = mix(ground, rock, rocky);
 
 	float wet = 1.0 - smoothstep(0.02, 0.32, wpos.y + (mid - 0.5) * 0.2);
-	wet *= 1.0 - far_mode;
+	wet *= (1.0 - far_mode) * (1.0 - pit);
 	col *= mix(1.0, 0.5, wet);
 	float rough = mix(0.95, 0.42, wet);
 
@@ -97,10 +100,10 @@ void fragment() {
 	rough = mix(rough, 0.8, snow);
 	nn = normalize(mix(nn, n, snow * 0.7));
 
-	float cave_dark = mix(1.0, 0.75 + 0.25 * sky, inside);
+	float cave_dark = mix(1.0, 0.75 + 0.25 * sky, max(inside, pit));
 	ALBEDO = col * cave_dark;
 	ROUGHNESS = rough;
 	SPECULAR = mix(0.3, 0.5, wet);
-	AO = mix(1.0, 0.6 + 0.4 * sky, inside) * mix(1.0, 0.7 + 0.4 * r1, rocky);
+	AO = mix(1.0, 0.6 + 0.4 * sky, max(inside, pit)) * mix(1.0, 0.7 + 0.4 * r1, rocky);
 	NORMAL = normalize((VIEW_MATRIX * vec4(nn, 0.0)).xyz);
 }

@@ -3,13 +3,14 @@ extends "res://scripts/ui/menu.gd"
 const KEYS := [
 	["W A S D", "chůze"], ["Myš", "rozhlížení"], ["Shift", "běh (ubírá dech)"], ["Mezerník", "skok"],
 	["E", "sebrat, použít, mluvit; někdy je potřeba držet"], ["Levé tlačítko", "úder nebo použití nástroje"],
-	["Pravé tlačítko", "míření; levým pak hodíš oštěp nebo harpunu"], ["1 – 5", "výběr nástroje"],
+	["Pravé tlačítko", "míření; levým pak hodíš oštěp nebo harpunu"], ["1 – 6", "výběr nástroje"],
 	["Q", "sníst nejlepší jídlo z vaku"], ["Tab", "vak a výroba"], ["Esc", "zavřít nabídku, pauza"],
 ]
 const TIPS := [
 	"Hořící oheň drží šelmy od jeskyně. Nenech ho vyhasnout.",
 	"Hořící pochodeň šelmy zastraší, i když jsi daleko od ohně. Zapálíš ji u ohniště.",
 	"Syrové maso škodí. Upeč ho na ohništi.",
+	"Mamuta skolí jáma: vykopej ji kopací holí, zaraz kůly, zakryj větvemi a nalákej ho přes ni.",
 	"Od sedmého dne je zima. Bez pláště daleko nedojdeš.",
 ]
 var _return: Callable

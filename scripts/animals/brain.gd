@@ -45,7 +45,7 @@ func think(dt: float) -> void:
 	_provoked = maxf(0.0, _provoked - dt)
 	if not is_instance_valid(a.target):
 		a.target = null
-	if a.state in ["windup", "attack"]:
+	if a.state in ["windup", "attack", "trapped"]:
 		return
 	if a.state == "recover":
 		if a.state_time < float(a.data.get("recover", 0.8)):
@@ -128,11 +128,13 @@ func _torch_near(pos: Vector3) -> bool:
 			return true
 	return false
 
-## Behind a burning hearth, in deep water or up on something nobody can climb.
+## Behind a burning hearth, in deep water, down in a pit or up on something nobody can climb.
 func _out_of_reach(p: Node3D) -> bool:
 	var at := p.global_position
 	var f: Vector3 = Game.world.FIRE_POS
 	if a.is_predator() and Game.fire and Game.fire.is_lit() and Vector2(at.x - f.x, at.z - f.z).length() < a.FIRE_RING + 0.6:
+		return true
+	if a.species != "mamut" and Game.world.pits.holding(at):
 		return true
 	return Game.world.water_depth(at.x, at.z) > 0.85 or at.y - Game.world.height_at(at.x, at.z) > 1.9
 
@@ -143,6 +145,18 @@ func _face(p: Vector3) -> void:
 	a.face_dir = d.normalized()
 
 # --- shared behaviour ---
+
+func on_escape() -> void:
+	var foe := _nearest_person(40.0)
+	_provoked = 0.0
+	if foe and a.species == "mamut":
+		_enrage(foe, 25.0)
+	elif foe and a.is_predator():
+		_provoked = 10.0
+		_start_charge(foe)
+	else:
+		a.go_to(Game.world.random_land_point(a.global_position, 8.0, 20.0), float(a.data["walk"]) * 2.0)
+		_calm_until = _time + 10.0
 
 func on_blocked() -> void:
 	if a.state == "flee":

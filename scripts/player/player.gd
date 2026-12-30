@@ -10,10 +10,10 @@ const Bundle = preload("res://scripts/player/bundle.gd")
 
 signal damaged(amount: float)
 
-const TOOL_ORDER := ["klin", "sekera", "ostep", "harpuna", "pochoden"]
+const TOOL_ORDER := ["klin", "sekera", "ostep", "harpuna", "pochoden", "hul"]
 const KEYS := {
 	"p_forward": KEY_W, "p_back": KEY_S, "p_left": KEY_A, "p_right": KEY_D, "p_sprint": KEY_SHIFT, "p_jump": KEY_SPACE,
-	"p_use": KEY_E, "p_eat": KEY_Q, "p_slot1": KEY_1, "p_slot2": KEY_2, "p_slot3": KEY_3, "p_slot4": KEY_4, "p_slot5": KEY_5,
+	"p_use": KEY_E, "p_eat": KEY_Q, "p_slot1": KEY_1, "p_slot2": KEY_2, "p_slot3": KEY_3, "p_slot4": KEY_4, "p_slot5": KEY_5, "p_slot6": KEY_6,
 }
 const BUTTONS := {"p_attack": MOUSE_BUTTON_LEFT, "p_aim": MOUSE_BUTTON_RIGHT}
 
@@ -40,8 +40,9 @@ const TORCH_WARMTH := 5.0
 const MOUSE_SPEED := 0.0021
 const DRINK_AMOUNT := 35.0
 const THIRSTY := 60.0
+const CLIMB_SECONDS := 0.8
 
-const SWING_COST := {"": 5.0, "klin": 5.0, "sekera": 8.0, "ostep": 7.0, "harpuna": 6.0, "pochoden": 5.0}
+const SWING_COST := {"": 5.0, "klin": 5.0, "sekera": 8.0, "ostep": 7.0, "harpuna": 6.0, "pochoden": 5.0, "hul": 6.0}
 const FIST := {"damage": 6.0, "reach": 1.7}
 const SPEARING_ODDS := {"harpuna": 0.88, "ostep": 0.5}
 const SPEARING_REACH := {"harpuna": 3.6, "ostep": 3.0}
@@ -50,7 +51,7 @@ var inventory := Inventory.new(30.0)
 var vitals := Vitals.new()
 var equipped := ""
 var worn := ""
-## Keys 1 to 5: always the same tool on the same key, "" when it is missing.
+## Keys 1 to 6: always the same tool on the same key, "" when it is missing.
 var hotbar: Array = ["", "", "", "", ""]
 var current_prompt := ""
 ## What the prompt asks for: "E", "mouse" (left button) or "" when nothing can be done now.
@@ -102,6 +103,10 @@ var _meal := 0.0
 var _warned := {}
 var _had_cloak := false
 var _stroke := 0.0
+var _in_pit := false
+var _climb_left := 0.0
+var _climb_from := Vector3.ZERO
+var _climb_to := Vector3.ZERO
 
 func _ready() -> void:
 	add_to_group("player")
@@ -212,7 +217,11 @@ func _physics_process(delta: float) -> void:
 		_stop_aiming()
 		current_prompt = ""
 	_follow_swing()
-	_move(delta)
+	_sense_pit()
+	if _climb_left > 0.0:
+		_climb(delta)
+	else:
+		_move(delta)
 	if Game.state == "playing" or Game.state == "menu":
 		_live(delta)
 	_meal = maxf(0.0, _meal - delta)
@@ -232,11 +241,16 @@ func _pressed(action: String) -> bool:
 
 func _read_actions(delta: float) -> void:
 	_jump_buffer = 0.14 if _pressed("p_jump") else maxf(0.0, _jump_buffer - delta)
-	for i in 5:
+	for i in TOOL_ORDER.size():
 		if _pressed("p_slot%d" % (i + 1)) and hotbar[i] != "":
 			equip("" if equipped == hotbar[i] else hotbar[i])
 	if _pressed("p_eat"):
 		eat_best()
+	if _jump_buffer > 0.0 and Game.world:
+		var pit: Node3D = Game.world.pits.holding(global_position)
+		if pit:
+			_jump_buffer = 0.0
+			climb_out(pit)
 	if _pressed("p_aim") and not Items.prop(equipped, "throwable", false):
 		Game.say("Na hod vezmi do ruky oštěp nebo harpunu.", "info")
 	aiming = Input.is_action_pressed("p_aim") and Items.prop(equipped, "throwable", false) and not swimming and _hold_target == null and _meal <= 0.0
@@ -249,6 +263,41 @@ func _read_actions(delta: float) -> void:
 	_swing_buffer = maxf(0.0, _swing_buffer - delta)
 	if (_swing_buffer > 0.0 or (_attack_live and not aiming)) and _swing == "" and _hold_target == null:
 		_start_swing()
+
+# --- pits ---------------------------------------------------------------
+
+## Breaks through a covered pit and lands on its stakes.
+func _sense_pit() -> void:
+	if Game.world == null or _climb_left > 0.0:
+		return
+	var trap: Node3D = Game.world.pits.breaking(global_position)
+	if trap:
+		trap.collapse()
+		_cancel_hold()
+	var pit: Node3D = Game.world.pits.holding(global_position)
+	var landed: bool = pit != null and is_on_floor()
+	if landed and not _in_pit and pit.stakes and pit.is_dug() and not _dead:
+		_injure(pit.PLAYER_DAMAGE, "jáma")
+		Game.say("Nabodl ses na kůly. Vylez ven.", "danger")
+	_in_pit = landed or pit != null and _in_pit
+
+func climb_out(pit: Node3D) -> void:
+	if _climb_left > 0.0 or _dead:
+		return
+	_cancel_hold()
+	_climb_from = global_position
+	_climb_to = pit.rim_point(global_position) + Vector3.UP * 0.05
+	_climb_left = CLIMB_SECONDS
+	velocity = Vector3.ZERO
+	_fall_speed = 0.0
+	_face(_climb_to)
+
+func _climb(delta: float) -> void:
+	_climb_left = maxf(0.0, _climb_left - delta)
+	var t := 1.0 - _climb_left / CLIMB_SECONDS
+	global_position = Vector3(0, lerpf(_climb_from.y, _climb_to.y, smoothstep(0.0, 0.7, t)), 0) + (_climb_from * Vector3(1, 0, 1)).lerp(_climb_to * Vector3(1, 0, 1), smoothstep(0.4, 1.0, t))
+	_turn(Vector3.ZERO, delta)
+	model.set_motion(1.2, true)
 
 # --- water and movement --------------------------------------------------
 
@@ -727,7 +776,7 @@ func _update_target(delta: float) -> void:
 	var best := INF
 	for n: Node3D in get_tree().get_nodes_in_group("interactable"):
 		var d := n.global_position - global_position
-		if d.x * d.x + d.z * d.z > 36.0 or absf(d.y) > 2.6:
+		if d.x * d.x + d.z * d.z > 36.0 or absf(d.y) > 2.9:
 			continue
 		var dist := Vector2(d.x, d.z).length()
 		if dist > float(n.interact_radius()):
@@ -761,6 +810,8 @@ func _update_target(delta: float) -> void:
 	prompt_key = _key_for(_target) if _target else "E"
 
 func _key_for(n: Node3D) -> String:
+	if n.has_method("prompt_key"):
+		return n.prompt_key(self)
 	if n.has_method("is_depleted") and n.is_depleted():
 		return ""
 	var tool_id: String = n.needs_tool() if n.has_method("needs_tool") else ""
@@ -885,7 +936,7 @@ func _start_swing() -> void:
 		_face(_swing_tree.global_position)
 	_swing = "chop" if _swing_tree and equipped == "sekera" else "attack"
 	model.play(_swing)
-	if prey and _flat_distance(prey) > 1.6 and is_on_floor():
+	if prey and prey.get("pit") == null and _flat_distance(prey) > 1.6 and is_on_floor():
 		velocity += Vector3(-sin(_heading), 0, -cos(_heading)) * 2.4
 	if _swing == "attack":
 		_play("whoosh", -6.0)
@@ -993,7 +1044,7 @@ func _strike() -> void:
 func _wear_tool(id: String) -> void:
 	if id == "" or not inventory.use_tool(id):
 		return
-	Game.say("%s se rozpadl%s." % [Items.item_name(id), "a" if id in ["sekera", "harpuna"] else ""], "warn")
+	Game.say("%s se rozpadl%s." % [Items.item_name(id), "a" if id in ["sekera", "harpuna", "hul"] else ""], "warn")
 	_play("stone")
 
 ## Stabs at the nearest fish in front. True when the point went into water at a fish, hit or miss.

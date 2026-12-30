@@ -3,7 +3,7 @@ extends Node3D
 const Items = preload("res://scripts/core/items.gd")
 const Inventory = preload("res://scripts/core/inventory.gd")
 const Tool = preload("res://scripts/models/tool_model.gd")
-const LONG := ["ostep", "harpuna", "sekera", "pochoden", "klacek", "drevo", "klin", "kost"]
+const LONG := ["ostep", "harpuna", "sekera", "pochoden", "klacek", "drevo", "klin", "kost", "hul"]
 
 var bag := Inventory.new(0.0)
 var items: Dictionary:
@@ -59,7 +59,7 @@ func hold_time(_player: Node) -> float:
 	return 0.0
 
 func interact_radius() -> float:
-	return 2.2
+	return 4.4 if Game.world and Game.world.pits.holding(global_position) else 2.2
 
 func interact(player: Node) -> void:
 	for id: String in items.keys():

@@ -259,7 +259,7 @@ func _collect_and_craft() -> void:
 	await ticks(5)
 	await tap(KEY_TAB)
 	await ticks(20)
-	check(player.hotbar == ["klin", "sekera", "ostep", "", ""], "hotbar %s" % [player.hotbar])
+	check(player.hotbar == ["klin", "sekera", "ostep", "", "", ""], "hotbar %s" % [player.hotbar])
 	await tap(KEY_2)
 	check(player.equipped == "sekera", "key 2 takes the axe")
 

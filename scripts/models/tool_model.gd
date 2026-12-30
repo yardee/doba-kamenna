@@ -42,6 +42,7 @@ static func mesh_for(id: String) -> ArrayMesh:
 		"ostep": _spear(b)
 		"harpuna": _harpoon(b)
 		"pochoden": _torch(b)
+		"hul": _digger(b)
 		"klacek": _stick(b)
 		"drevo": _log(b)
 		"kamen": _rock(b)
@@ -167,6 +168,12 @@ static func _torch(b: MB) -> void:
 		func(p: Vector3, _n: Vector3) -> Color: return Color("8d7a45").lerp(Color("1b1512"), smoothstep(0.4, 0.5, p.y)), MB.RAW, 3, 0.7, 0.008, 40.0)
 	b.fur(90, 0.045, 0.004, Vector3.UP, 0.25, func(p: Vector3, _n: Vector3) -> Color: return Color("a08c52").lerp(Color("241a14"), smoothstep(0.4, 0.49, p.y)))
 	_binding(b, 0.37, 0.43, 0.036, 5)
+
+static func _digger(b: MB) -> void:
+	_shaft(b, -0.55, 0.62, 0.021, Color("7a5836"), 0.014)
+	b.tube([[Vector3(0, 0.56, 0), 0.022, 0.022], [Vector3(0, 0.68, 0), 0.034, 0.016], [Vector3(0, 0.8, 0), 0.028, 0.011], [Vector3(0, 0.9, 0), 0.006, 0.004]], 8, _wood(Color("b08a58")), MB.RAW, 3, 0.4)
+	_binding(b, 0.52, 0.6, 0.024, 7)
+	_binding(b, -0.06, 0.06, 0.023, 9, Color("6e4a2c"))
 
 static func _stick(b: MB) -> void:
 	b.tube([[Vector3(0, -0.38, 0), 0.016, 0.016], [Vector3(0.012, -0.15, 0.01), 0.0155, 0.0155], [Vector3(-0.006, 0.1, -0.012), 0.013, 0.013], [Vector3(0.022, 0.4, 0), 0.008, 0.008]], 8, _wood(Color("77573a")), MB.RAW, 4, 0.4, 0.003, 25.0)

@@ -203,6 +203,8 @@ func _enter(s: int) -> void:
 	velocity = Vector3.ZERO
 
 func _fall() -> void:
+	# A beast in a pit would bury the spear under itself.
+	var pit: Node3D = _host.get("pit") if is_instance_valid(_host) else null
 	_host = null
 	_enter(REST)
 	var world := Game.world
@@ -215,6 +217,8 @@ func _fall() -> void:
 		global_position = Vector3(p.x, world.WATER_Y, p.z)
 		_enter(FLOAT)
 		return
+	if pit:
+		p = pit.rim_point(thrower.global_position if is_instance_valid(thrower) else p, 3.4)
 	_lie_down(p, 0.35)
 
 func _lie_down(p: Vector3, seconds: float) -> void:
@@ -287,7 +291,7 @@ func hold_time(_player: Node) -> float:
 	return 0.0
 
 func interact_radius() -> float:
-	return 2.3
+	return 4.4 if Game.world and Game.world.pits.holding(global_position) else 2.3
 
 func interact(player: Node) -> void:
 	if fish > 0:

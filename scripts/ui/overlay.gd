@@ -5,7 +5,7 @@ const Icons = preload("res://scripts/ui/icons.gd")
 const Items = preload("res://scripts/core/items.gd")
 const Goals = preload("res://scripts/ui/goals.gd")
 
-const TOOLS := ["klin", "sekera", "ostep", "harpuna", "pochoden"]
+const TOOLS := ["klin", "sekera", "ostep", "harpuna", "pochoden", "hul"]
 const KIND_COLORS := {"info": Kit.BONE, "good": Color("c5d985"), "warn": Color("f0b450"), "danger": Color("ff8a66")}
 const KIND_BACKS := {"info": Color(0.09, 0.07, 0.055, 0.8), "good": Color(0.13, 0.17, 0.07, 0.85), "warn": Color(0.25, 0.14, 0.04, 0.88), "danger": Color(0.36, 0.06, 0.03, 0.92)}
 const SHADE := Color(0.09, 0.07, 0.055, 0.74)
@@ -265,7 +265,7 @@ func _ready() -> void:
 	dial = _place(Dial.new(), Vector2(0, 0), Rect2(26, 14, 300, 210))
 	hearth = _place(Hearth.new(), Vector2(0, 0), Rect2(26, 228, 300, 48))
 	tribe = _place(Tribe.new(), Vector2(1, 0), Rect2(-306, 22, 290, 280))
-	hotbar = _place(Hotbar.new(), Vector2(0.5, 1), Rect2(-201, -108, 402, 96))
+	hotbar = _place(Hotbar.new(), Vector2(0.5, 1), Rect2(-242, -108, 484, 96))
 	prompt = _place(Prompt.new(), Vector2(0.5, 1), Rect2(-400, -214, 800, 64))
 	crosshair = _place(Crosshair.new(), Vector2(0.5, 0.5), Rect2(-30, -30, 60, 60))
 	goals = _place(Goals.new(), Vector2(0, 0), Rect2(40, 300, 320, 200))

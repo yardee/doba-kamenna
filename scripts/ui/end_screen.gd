@@ -4,7 +4,7 @@ const Art = preload("res://scripts/ui/cave_art.gd")
 
 const CAUSES := {
 	"hlad": "Zabil tě hlad.", "žízeň": "Zabila tě žízeň.", "zima": "Umrzl jsi.", "mráz": "Umrzl jsi.",
-	"zkažené jídlo": "Otrávilo tě syrové jídlo.", "utonutí": "Utopil ses.", "voda": "Utopil ses.", "pád": "Zabil tě pád.", "zranění": "Podlehl jsi zraněním.",
+	"zkažené jídlo": "Otrávilo tě syrové jídlo.", "utonutí": "Utopil ses.", "voda": "Utopil ses.", "pád": "Zabil tě pád.", "jáma": "Nabodl ses na kůly ve vlastní jámě.", "zranění": "Podlehl jsi zraněním.",
 	"vlk": "Roztrhali tě vlci.", "medved": "Zabil tě medvěd.", "medvěd": "Zabil tě medvěd.", "lev": "Zabil tě jeskynní lev.",
 	"jeskynní lev": "Zabil tě jeskynní lev.", "mamut": "Ušlapal tě mamut.", "divocak": "Zabil tě divočák.", "divočák": "Zabil tě divočák.",
 }

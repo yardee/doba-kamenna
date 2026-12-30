@@ -29,6 +29,8 @@ var grid := PackedFloat32Array()
 var patch_floor := PackedFloat32Array()
 var patch_roof := PackedByteArray()
 var density := PackedFloat32Array()
+## Squares of the land replaced by the ground of a pit, by their corner in metres.
+var holes := {}
 
 func _init() -> void:
 	_noise(n_low, 11, 0.011, 3)
@@ -251,6 +253,16 @@ func path_mask(x: float, z: float) -> float:
 	var yard := 1.0 - smoothstep(4.0, 10.0, Vector2(x, (z + 36.0) * 1.2).length() + n_mid.get_noise_2d(x * 3.0, z * 3.0) * 4.0)
 	return clampf(maxf(p, yard), 0.0, 1.0)
 
+func normal_at(x: int, z: int) -> Vector3:
+	var i := x + HALF
+	var j := z + HALF
+	var o := j * N + i
+	var l := grid[o - 1] if i > 0 else grid[o]
+	var r := grid[o + 1] if i < N - 1 else grid[o]
+	var u := grid[o - N] if j > 0 else grid[o]
+	var d := grid[o + N] if j < N - 1 else grid[o]
+	return Vector3(l - r, 2.0, u - d).normalized()
+
 func build_chunk(cx: int, cz: int, size: int) -> ArrayMesh:
 	var verts := PackedVector3Array()
 	var normals := PackedVector3Array()
@@ -262,18 +274,14 @@ func build_chunk(cx: int, cz: int, size: int) -> ArrayMesh:
 		for i in range(x0, x0 + size + 1):
 			var o := j * N + i
 			verts.append(Vector3(i - HALF, grid[o], j - HALF))
-			var l := grid[o - 1] if i > 0 else grid[o]
-			var r := grid[o + 1] if i < N - 1 else grid[o]
-			var u := grid[o - N] if j > 0 else grid[o]
-			var d := grid[o + N] if j < N - 1 else grid[o]
-			normals.append(Vector3(l - r, 2.0, u - d).normalized())
+			normals.append(normal_at(i - HALF, j - HALF))
 			colors.append(Color(1, 0, 0))
 	var row := size + 1
 	for j in size:
 		for i in size:
 			var wx := x0 + i - HALF
 			var wz := z0 + j - HALF
-			if wx >= PX0 + 1 and wx < PX1 - 1 and wz >= PZ0 + 1 and wz < PZ1 - 1:
+			if wx >= PX0 + 1 and wx < PX1 - 1 and wz >= PZ0 + 1 and wz < PZ1 - 1 or holes.has(Vector2i(wx, wz)):
 				continue
 			var a := j * row + i
 			idx.append_array([a, a + 1, a + row, a + 1, a + row + 1, a + row])

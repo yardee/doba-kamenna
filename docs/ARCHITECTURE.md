@@ -32,7 +32,12 @@ Veškerý text pro hráče je česky s diakritikou. Nic modernějšího než dob
 - `nearest_resource(kind: String, pos: Vector3, max_dist: float, who: Node = null) -> Node3D` nevytěžený a nezabraný někým jiným než `who`, jinak null
 - `nearest_shore(pos: Vector3) -> Vector3` místo na souši u vody; `random_river_point() -> Vector3` bod v hloubce ≥ 0.8 m
 - `random_land_point(center: Vector3, rmin: float, rmax: float) -> Vector3` schůdný, mimo vodu a jeskyni
-- `save_data/load_data` (stav surovin)
+- `save_data/load_data` (stav surovin a jámy)
+- `pits` (`pits.gd`): `refusal(c: Vector2i) -> String` proč tu kopat nejde, `start(c) -> pit`, `at(pos, r)`, `holding(pos)` jáma, ve které tělo stojí, `breaking(pos)` zakrytá jáma, která se pod tělem propadne
+
+`pit.gd` – jedna jáma: `work(seconds)`, `set_stakes`, `set_cover`, `collapse()`, `occupant`. Terén vynechá čtverec 8×8 m (`gen.holes`) a jáma ho nahradí vlastní sítí s kolizí. `height_at` ji zná, `gen.height_at` a `gen.surface_at` vracejí zem bez ní.
+Odkrytá jáma je v mřížce překážka (bit 2). Zakrytá má bit 8: kdo jde rovně, přes ni přejde, cesty ji obejdou. Kolizní vrstva 3 (hodnota 4) je plot jen pro tlupu.
+Zvíře v jámě má stav `trapped`; ven ho pustí jen `animal._leave_pit()`. Kořist z jámy se počítá hráči.
 
 Mapa: jeskyně je v kopci na severu (−Z), vchod ústí na jih (+Z). Ohniště uprostřed jeskyně, zásoby (`STASH_POS`) u stěny. Uvnitř aspoň 9×11 m, strop aspoň 3.5 m, kvůli kameře ze třetí osoby. Řeka teče pár desítek metrů od vchodu, brod je mělký. Les, louka, skály s pazourkem, rákos u vody, okraj světa uzavírají hory.
 
@@ -50,14 +55,14 @@ Výnosy: tree (sekera, ~5 úderů) drevo 3 + klacek 2 + vlakno 1, strom padne; d
 
 ## Zvířata: scripts/animals/
 `animal_manager.gd` – spawn a despawn mimo dohled, četnosti podle dne/noci/zimy; `spawn(species: String, pos: Vector3) -> Node3D`; `nearest(pos, max_dist, filter: Array[String] = []) -> Node3D` živé zvíře; `save_data/load_data`.
-`animal.gd` (CharacterBody3D, skupina `animals`) – `species`, damageable, stavy klid/pastva/útěk/varování/útok; po smrti zůstane mršina jako `interactable`: s `klin` se stáhne (drží se E 2.5 s), dá maso, kůži, kosti. `is_carcass() -> bool`, `butcher() -> Dictionary` (jednou).
+`animal.gd` (CharacterBody3D, skupina `animals`) – `species`, damageable, stavy klid/pastva/útěk/varování/útok/v jámě; po smrti zůstane mršina jako `interactable`: s `klin` se stáhne (drží se E 2.5 s), dá maso, kůži, kosti. `is_carcass() -> bool`, `butcher() -> Dictionary` (jednou).
 `fish.gd` (skupina `fish`) – plave v řece, plaší se; `catch_fish() -> bool`.
 Zajíc a jelen utíkají, divočák se brání, vlci chodí ve smečce hlavně v noci, medvěd hájí území, lev loví, mamut je klidný, dokud ho někdo nezraní. Hoří-li oheň, šelmy nejdou blíž než ~12 m; k držiteli hořící pochodně váhají. Když oheň nehoří, vlci mohou v noci do jeskyně.
 
 ## Hráč: scripts/player/
 `player.gd` (CharacterBody3D, skupina `player`) – `inventory` (Inventory 30 kg), `vitals` (Vitals), `equipped: String`, `look_target() -> Object`, `current_prompt: String`, `hold_progress: float` 0..1, `equip(id)`, `eat(id)`, `drop(id, n)`, `is_torch_lit() -> bool`, damageable, `save_data/load_data`, `signal damaged(amount)`.
 Vlastní kamera ze třetí osoby (SpringArm3D, v jeskyni se zkrátí), světlo ani HUD neřeší.
-Ovládání přes `physical_keycode` (česká klávesnice!): WASD, myš, Shift běh, mezerník skok, E použít/držet, levé tlačítko útok/použití nástroje, pravé míření a levé pak hod oštěpem, 1–5 výběr nástroje, Tab batoh a výroba (HUD), Q sníst nejlepší jídlo, Esc pauza (HUD).
+Ovládání přes `physical_keycode` (česká klávesnice!): WASD, myš, Shift běh, mezerník skok, E použít/držet, levé tlačítko útok/použití nástroje, pravé míření a levé pak hod oštěpem, 1–6 výběr nástroje, Tab batoh a výroba (HUD), Q sníst nejlepší jídlo, Esc pauza (HUD).
 `projectile.gd` – hozený oštěp/harpuna, zapíchne se a jde sebrat.
 
 ## Tlupa: scripts/tribe/
@@ -77,7 +82,7 @@ Syntéza do AudioStreamWAV: `play(name: String, pos = null, volume_db := 0.0)`; 
 Hra začíná `Game.new_game()`, pokračuje `Game.continue_game()`. Spánek je v nabídce ohně: `Game.time_scale` se zrychlí do rána, probudí nebezpečí, zranění či vyhasnutí; probuzení uloží hru.
 
 ## Doplňky k rozhraní
-- `player.hotbar` má vždy 5 míst v pořadí klin, sekera, ostep, harpuna, pochoden; chybějící nástroj je "".
+- `player.hotbar` má vždy 6 míst v pořadí klin, sekera, ostep, harpuna, pochoden, hul; chybějící nástroj je "".
 - Interaktivní uzel může mít `prompt_key(player) -> String`: "E", "mouse" nebo "".
 - Každý nástroj si drží vlastní opotřebení; opotřebené kusy se přesouvají přes `Inventory.take()` a `mark()`.
 - Tráva je po buňkách s vlastními hranicemi; rostliny u kamery mizí přes `shaders/fade.gdshaderinc`.

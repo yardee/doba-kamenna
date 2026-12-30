@@ -8,6 +8,7 @@ const MB = preload("res://scripts/world/mesh_builder.gd")
 const ResourceNode = preload("res://scripts/world/resource_node.gd")
 const CaveProps = preload("res://scripts/world/cave_props.gd")
 const Stash = preload("res://scripts/world/stash.gd")
+const Pits = preload("res://scripts/world/pits.gd")
 
 const FIRE_POS := Vector3(0, 3, -51)
 const STASH_POS := Vector3(4.3, 3, -55.2)
@@ -26,7 +27,7 @@ const OUTCROPS := [[33.0, -24.0, 5], [-64.0, 52.0, 9], [72.0, 44.0, 8], [-92.0, 
 
 var gen := Gen.new()
 var astar := AStarGrid2D.new()
-## Per cell: 0 open, bit 1 terrain, bit 2 obstacle, bit 4 fire.
+## Per cell: 0 open, bit 1 terrain, bit 2 obstacle, bit 4 fire, bit 8 covered pit.
 var cells := PackedByteArray()
 var reachable := PackedByteArray()
 var resources: Array[Node3D] = []
@@ -36,6 +37,8 @@ var river_points: Array[Vector3] = []
 var snow := 0.0
 var autumn := 0.0
 var props: Node3D
+var pits := Pits.new()
+var ground_material: Material
 var build_ms := {}
 
 var _rng := RandomNumberGenerator.new()
@@ -44,6 +47,10 @@ var _tick := 0.0
 var _taken := {}
 var _height_tex: ImageTexture
 var _mask_tex: ImageTexture
+var _mask: Image
+var _plain_mask: Image
+## Chunk -> [MeshInstance3D, CollisionShape3D].
+var _chunks := {}
 var _boulders := {}
 var _boulder_body := StaticBody3D.new()
 ## Ground cover layers: {root, tile, slots}, see _cover().
@@ -59,6 +66,9 @@ func _ready() -> void:
 	_step("resources", _build_resources)
 	_step("decor", _build_decor)
 	_step("cover", _build_ground_cover)
+	pits.name = "Pits"
+	pits.world = self
+	add_child(pits)
 	_update_season()
 
 func _step(label: String, f: Callable) -> void:
@@ -80,10 +90,10 @@ func _process(delta: float) -> void:
 # --- queries ---
 
 func height_at(x: float, z: float) -> float:
-	return gen.height_at(x, z)
+	return gen.height_at(x, z) + pits.offset_at(x, z)
 
 func ground_point(x: float, z: float) -> Vector3:
-	return Vector3(x, gen.height_at(x, z), z)
+	return Vector3(x, height_at(x, z), z)
 
 func water_depth(x: float, z: float) -> float:
 	if Gen.river_dist(x, z) > Gen.river_half(x) + 3.0:
@@ -271,7 +281,7 @@ func save_data() -> Dictionary:
 	for r in resources:
 		if r.is_dirty():
 			d[str(r.index)] = r.save_state()
-	return {"res": d}
+	return {"res": d, "pits": pits.save_data()}
 
 func load_data(d: Dictionary) -> void:
 	var states: Dictionary = d.get("res", {})
@@ -281,6 +291,7 @@ func load_data(d: Dictionary) -> void:
 			r.load_state(states[key])
 		elif r.is_dirty():
 			r.load_state([0.0, 0, 0])
+	pits.load_data(d.get("pits", []))
 	_update_season()
 
 # --- terrain ---
@@ -288,11 +299,14 @@ func load_data(d: Dictionary) -> void:
 func _build_terrain() -> void:
 	gen.bake()
 	var mask := gen.build_mask()
+	_mask = mask
+	_plain_mask = mask.duplicate()
 	_mask_tex = ImageTexture.create_from_image(mask)
 	_height_tex = ImageTexture.create_from_image(gen.build_height_image())
 	var params := {"t_fbm": Tex.noise("fbm"), "t_fine": Tex.noise("fine"), "t_rock": Tex.noise("rock"),
 		"n_rock": Tex.normal("rock"), "n_fine": Tex.normal("fine"), "mask_tex": _mask_tex}
 	var mat := G.material("terrain", params)
+	ground_material = mat
 	var body := StaticBody3D.new()
 	body.name = "Ground"
 	body.collision_layer = 1
@@ -300,7 +314,7 @@ func _build_terrain() -> void:
 	add_child(body)
 	for cz in 300 / CHUNK:
 		for cx in 300 / CHUNK:
-			_add_ground(body, gen.build_chunk(cx, cz, CHUNK), mat)
+			_chunks[Vector2i(cx, cz)] = _add_ground(body, gen.build_chunk(cx, cz, CHUNK), mat)
 	_add_ground(body, gen.build_cave(), mat)
 	var far := MeshInstance3D.new()
 	far.mesh = gen.build_far()
@@ -316,19 +330,44 @@ func _build_terrain() -> void:
 		s.position = [Vector3(0, 40, -138), Vector3(0, 40, 138), Vector3(-138, 40, 0), Vector3(138, 40, 0)][i]
 		body.add_child(s)
 
-func _add_ground(body: StaticBody3D, mesh: ArrayMesh, mat: Material) -> void:
-	if mesh.get_surface_count() == 0:
-		return
+func _add_ground(body: StaticBody3D, mesh: ArrayMesh, mat: Material) -> Array:
 	var mi := MeshInstance3D.new()
 	mi.mesh = mesh
 	mi.material_override = mat
 	add_child(mi)
 	var shape := CollisionShape3D.new()
+	shape.shape = _ground_shape(mesh)
+	body.add_child(shape)
+	return [mi, shape]
+
+func _ground_shape(mesh: ArrayMesh) -> ConcavePolygonShape3D:
 	var tri := ConcavePolygonShape3D.new()
 	tri.backface_collision = true
 	tri.set_faces(mesh.get_faces())
-	shape.shape = tri
-	body.add_child(shape)
+	return tri
+
+## Leaves the square of a pit around c out of the land, or puts it back; the pit brings its own ground.
+func cut_hole(c: Vector2i, on: bool) -> void:
+	var touched := {}
+	for j in range(c.y - 4, c.y + 4):
+		for i in range(c.x - 4, c.x + 4):
+			var q := Vector2i(i, j)
+			if on:
+				gen.holes[q] = true
+			else:
+				gen.holes.erase(q)
+			touched[(q + Vector2i(Gen.HALF, Gen.HALF)) / CHUNK] = true
+	for k: Vector2i in touched:
+		var mesh := gen.build_chunk(k.x, k.y, CHUNK)
+		_chunks[k][0].mesh = mesh
+		_chunks[k][1].shape = _ground_shape(mesh)
+	for j in range(-4, 5):
+		for i in range(-4, 5):
+			var at := Vector2i(c.x + i + Gen.HALF, c.y + j + Gen.HALF)
+			var was := _plain_mask.get_pixelv(at)
+			var bare := 1.0 - smoothstep(3.0, 4.0, Vector2(i, j).length()) if on else 0.0
+			_mask.set_pixelv(at, Color(was.r * (1.0 - bare), was.g * (1.0 - bare), lerpf(was.b, 1.0, bare), was.a * (1.0 - bare)))
+	_mask_tex.update(_mask)
 
 func _build_water() -> void:
 	var b := MB.new()
@@ -441,6 +480,30 @@ func _block_circle(x: float, z: float, r: float) -> void:
 			var dz := maxf(absf(p.y - z) - 1.0, 0.0)
 			if dx * dx + dz * dz < (r + 0.15) * (r + 0.15):
 				_set_obstacle(Vector2i(i, j), true)
+
+## Bit 2 for an open pit, 8 for a covered one, 0 for none. A covered pit is walked over by whoever goes straight, only
+## paths avoid it. refusal() in pits.gd keeps these cells free of everything else.
+func mark_pit(c: Vector2i, bit: int) -> void:
+	for q in _cells_near(Vector2(c), 2.6):
+		var o := q.y * CELLS + q.x
+		cells[o] = bit
+		astar.set_point_solid(q, bit == 2)
+		astar.set_point_weight_scale(q, 40.0 if bit == 8 else 1.0)
+
+## Whether everything around a future pit at c can be walked on, so that it blocks no passage.
+func ring_is_open(c: Vector2i) -> bool:
+	return _cells_near(Vector2(c), 4.6).all(func(q: Vector2i) -> bool: return _open(q) and cells[q.y * CELLS + q.x] == 0)
+
+func _cells_near(p: Vector2, r: float) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	var a := _cell(p.x - r, p.y - r)
+	var b := _cell(p.x + r, p.y + r)
+	for j in range(a.y, b.y + 1):
+		for i in range(a.x, b.x + 1):
+			var off := (_center(Vector2i(i, j)) - p).abs() - Vector2.ONE
+			if off.max(Vector2.ZERO).length() < r:
+				out.append(Vector2i(i, j))
+	return out
 
 func _flood() -> void:
 	reachable.fill(0)

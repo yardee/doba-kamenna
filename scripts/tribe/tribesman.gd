@@ -16,6 +16,7 @@ const STATUS := {
 	"": "Rozhlíží se", "eat": "Jí", "drink": "Jde se napít", "feed": "Přikládá na oheň", "relight": "Rozdělává oheň", "cook": "Peče u ohně",
 	"deliver": "Nese věci domů", "warm": "Ohřívá se", "rest": "Sedí u ohně", "sleep": "Spí", "follow": "Jde s tebou",
 	"flee": "Utíká do bezpečí!", "fight": "Bojuje!", "fish": "Chytá ryby", "hunt": "Stopuje zvěř", "butcher": "Stahuje kořist",
+	"dig": "Kope jámu", "siege": "Dobíjí zvíře v jámě",
 }
 const GATHER_STATUS := {"tree": "Kácí strom", "deadwood": "Sbírá klacky", "rock": "Hledá kámen", "flint": "Hledá pazourek", "bush": "Trhá bobule", "reed": "Trhá lýko"}
 const PRIORITY := {"flee": 5, "fight": 5, "relight": 4, "eat": 3, "drink": 3, "warm": 3}
@@ -45,6 +46,11 @@ const FUEL_ALARM := 45.0
 const PARCHED := 25.0
 const SEEN := 20.0
 const BODY_SECONDS := 420.0
+const DIG_RATE := 0.6
+const DIG_HELP := 14.0
+## Keeps out of the trunk of a mammoth in a pit.
+const SIEGE_NEAR := 6.5
+const SIEGE_FAR := 11.0
 const SUBSTEP := 0.1
 const MOVING := 0
 const ARRIVED := 1
@@ -120,7 +126,7 @@ func _ready() -> void:
 	add_to_group("tribe")
 	add_to_group("interactable")
 	collision_layer = 2
-	collision_mask = 3
+	collision_mask = 3 | 4
 	floor_snap_length = 0.5
 	floor_max_angle = deg_to_rad(52.0)
 	_shape = CollisionShape3D.new()
@@ -353,6 +359,8 @@ func _run_task(dt: float) -> void:
 		"fish": _do_fish(dt)
 		"hunt": _do_hunt(dt)
 		"butcher": _do_butcher(dt)
+		"dig": _do_dig(dt)
+		"siege": _do_siege(dt)
 		"flee": _do_flee(dt)
 		"fight": _do_fight(dt)
 
@@ -1318,6 +1326,8 @@ func _do_follow(dt: float) -> void:
 	if _task_time > 25.0 and (vitals.food < 40.0 or vitals.water < 45.0) and (vitals.water < 45.0 or _can_eat()):
 		_end_task()
 		return
+	if _help_with_pit():
+		return
 	_hold(_weapon())
 	var back: Vector3 = Game.player.global_basis.z
 	var slot := p + _flat(back).normalized().rotated(Vector3.UP, (index - 1.5) * 0.55) * 2.6
@@ -1391,6 +1401,112 @@ func _land_fish() -> void:
 	bag.add("ryba", 1)
 	_hold("ryba")
 	_sound("pickup")
+
+# --- pits ---
+
+func _help_with_pit() -> bool:
+	if Game.world == null or _task_time < 0.5:
+		return false
+	var beast := _beast_in_pit()
+	if beast and bag.has("ostep"):
+		_start("siege")
+		_target = beast
+		return true
+	var pit: Node3D = Game.world.pits.at(Game.player.global_position, DIG_HELP)
+	if pit and _diggable(pit):
+		_start("dig")
+		_target = pit
+		return true
+	return false
+
+func _diggable(pit: Node3D) -> bool:
+	return not pit.is_dug() and pit.occupant == null and pit.flat_distance(Game.player.global_position) < DIG_HELP
+
+## A living beast in a pit near the player, unless another one runs around angry.
+func _beast_in_pit() -> Node3D:
+	var found: Node3D = null
+	for a: Node3D in Game.animals.living if Game.animals else []:
+		if a.state == "trapped" and a.global_position.distance_to(Game.player.global_position) < 30.0:
+			found = a
+	if found == null:
+		return null
+	for a: Node3D in Game.animals.living:
+		if a.state in ["charge", "attack", "windup", "recover"] and a.global_position.distance_to(global_position) < 35.0:
+			return null
+	return found
+
+func _do_dig(dt: float) -> void:
+	if not is_instance_valid(_target) or not _player_awake() or job != "nasleduj" or not _diggable(_target):
+		_end_task()
+		return
+	if _phase == 0:
+		_spot = _target.rim_point(global_position)
+		_phase = 1
+	if _phase == 1:
+		var r := _go(_spot, 0.9, HURRY)
+		if r == FAILED:
+			_end_task()
+			_idle_until = _clock + 5.0
+		elif r == ARRIVED:
+			_phase = 2
+		return
+	_exertion = 0.4
+	_face(_target.global_position, dt)
+	_hold("hul")
+	_target.work(dt * DIG_RATE)
+	_timer -= dt
+	if _timer <= 0.0:
+		_timer = 1.2
+		model.play("gather")
+
+## Throws from a distance; the spear works loose and falls at the edge, so nobody has to climb down for it.
+func _do_siege(dt: float) -> void:
+	var over: bool = not is_instance_valid(_target) or _target.is_dead() or _target.state != "trapped" or not _player_awake() or job != "nasleduj" or _beast_in_pit() == null
+	if over and _spear == null or _task_time > 150.0:
+		_end_task()
+		return
+	match _phase:
+		0:
+			_hold("ostep")
+			var d := _flat_distance(_target.global_position)
+			if d < SIEGE_FAR and d > SIEGE_NEAR:
+				_phase = 1
+				_timer = 0.75
+				_swung = false
+				_clear_path()
+				model.play("throw")
+				return
+			if d <= SIEGE_NEAR:
+				if _go(_target.pit.rim_point(global_position, SIEGE_NEAR + 1.5), 0.6, HURRY) == FAILED:
+					_end_task()
+			elif _go(_target.global_position, SIEGE_FAR - 1.0, HURRY) == FAILED:
+				_end_task()
+		1:
+			if is_instance_valid(_target):
+				_face(_target.global_position, dt * 2.0)
+			_timer -= dt
+			if not _swung and _timer <= 0.39 and is_instance_valid(_target):
+				_swung = true
+				_throw_spear()
+			if _timer <= 0.0:
+				_phase = 2 if _spear else 0
+				_clear_path()
+		2:
+			if _spear == null:
+				_phase = 0
+			elif _spear.landed and _go(_spear.global_position, 1.3, HURRY) != MOVING:
+				_pick_up_spear()
+				_phase = 0
+				if not bag.has("ostep"):
+					_end_task()
+
+func _pick_up_spear() -> void:
+	_clear_spear()
+	bag.add("ostep")
+	if bag.use_tool("ostep"):
+		Game.say("%s: „Oštěp se zlomil.“" % display_name, "warn")
+	_sound("pickup")
+	_hold("ostep" if bag.has("ostep") else "")
 
 func _do_hunt(dt: float) -> void:
 	if Game.animals == null:
@@ -1468,12 +1584,7 @@ func _do_hunt(dt: float) -> void:
 				_timer = 0.0
 				return
 			if _spear.landed and _go(_spear.global_position, 1.3, HURRY) != MOVING:
-				_clear_spear()
-				bag.add("ostep")
-				if bag.use_tool("ostep"):
-					Game.say("%s: „Oštěp se zlomil.“" % display_name, "warn")
-				_sound("pickup")
-				_hold("ostep")
+				_pick_up_spear()
 				_phase = 1
 				_timer = 0.0
 
@@ -1487,8 +1598,9 @@ func _throw_spear() -> void:
 	var d := _flat_distance(_target.global_position)
 	var moving: bool = _target is CharacterBody3D and _target.velocity.length() > 2.0
 	var chance := 0.98 - d * 0.025 - (0.2 if moving else 0.0) - (0.15 if _target.species == "zajic" else 0.0)
+	var lift := 2.5 if _target.pit else 0.5
 	if randf() < chance:
-		_spear.launch(from, _target.global_position + Vector3.UP * 0.5, _target)
+		_spear.launch(from, _target.global_position + Vector3.UP * lift, _target, lift)
 	else:
 		var miss := _target.global_position + Vector3(randf_range(-1.6, 1.6), 0, randf_range(-1.6, 1.6))
 		miss.y = Game.world.height_at(miss.x, miss.z) + 0.25 if Game.world else miss.y
@@ -1501,6 +1613,10 @@ func _spear_lands() -> void:
 		_sound("hit")
 	var p := _spear.global_position
 	if Game.world:
+		var pit: Node3D = Game.world.pits.at(p, 3.0)
+		if pit and not pit.covered:
+			_spear.global_position = pit.rim_point(global_position, SIEGE_NEAR - 1.5)
+			p = _spear.global_position
 		_spear.global_position.y = Game.world.height_at(p.x, p.z) + 0.35
 
 func _clear_spear() -> void:
@@ -1525,7 +1641,7 @@ func _do_butcher(dt: float) -> void:
 		return
 	if _phase == 0:
 		_hold("ostep" if bag.has("ostep") else "")
-		var r := _go(_target.global_position, 1.5, WALK)
+		var r := _go(_target.global_position, 3.6 if _target.pit else 1.5, WALK)
 		if r == FAILED:
 			tribe.stats["failed"] += 1
 			_target.set_meta("tribe_claim", tribe)
